@@ -74,6 +74,7 @@ public final class UserMainFrame extends JPanel {
   private final JLabel footerStatusLabel = new JLabel("● Workspace Ready");
   private ChatWorkspacePanel chatWorkspace;
   private FriendsPanel friendsPanel;
+  private FriendRequestsSearchPanel friendRequestsPanel;
   private GroupsPanel groupsPanel;
   private Destination activeDestination;
   private final FriendsController friendsController = new FriendsController();
@@ -273,9 +274,9 @@ public final class UserMainFrame extends JPanel {
               showDestination(Destination.GROUPS);
               groupsPanel.startGroupCreationWith(friend.profile());
             });
-    FriendRequestsSearchPanel requestsPanel =
+    friendRequestsPanel =
         new FriendRequestsSearchPanel(
-            FriendRequestsSearchPanel.createSampleRequests(),
+            socketClient,
             directory,
             blockedByMeUsernames,
             blockedMeUsernames,
@@ -285,6 +286,11 @@ public final class UserMainFrame extends JPanel {
             profile -> {
               showDestination(Destination.GROUPS);
               groupsPanel.startGroupCreationWith(profile);
+            },
+            () -> {
+              if (friendsPanel != null) {
+                friendsPanel.refreshFriends();
+              }
             });
     List<GroupConversation> sampleGroups =
         GroupsPanel.createSampleGroups(currentUser, directory);
@@ -300,7 +306,7 @@ public final class UserMainFrame extends JPanel {
 
     registerView(Destination.CHATS, chatWorkspace);
     registerView(Destination.FRIENDS, friendsPanel);
-    registerView(Destination.REQUESTS, requestsPanel);
+    registerView(Destination.REQUESTS, friendRequestsPanel);
     registerView(Destination.GROUPS, groupsPanel);
     registerView(Destination.PROFILE, profilePanel);
   }
@@ -390,6 +396,9 @@ public final class UserMainFrame extends JPanel {
   }
 
   private void handleFriendRequestEvent(FriendRequestInfo info) {
+    if (friendRequestsPanel != null) {
+      friendRequestsPanel.refreshRequests();
+    }
     if (info.status() == FriendRequestStatus.PENDING) {
       footerStatusLabel.setText(
           "● New friend request from @" + info.sender().username());

@@ -19,6 +19,22 @@ Verification: Focused unit tests (`FriendsPanelTest`, `UserMainFrameTest`, `Frie
 
 By hand: Developer must start PostgreSQL (`docker compose up -d`), run `mvn clean verify` with live DB so `FriendsHandlerIntegrationTest` executes without skipping, perform manual two-client testing per `huongdan.md`, take screenshots, commit with their own Git account, and merge to `dev` when ready.
 
+## 2026-11-29 — Implement Friend Request Management for U7
+
+Tool: AI assistant (Copilot SDK in VS Code).
+
+Asked for: Complete U7 on top of the committed U6 social features, without changing `common` DTOs/actions or the database schema.
+
+Changed:
+- Added `LIST_FRIEND_REQUESTS`, `RESPOND_FRIEND_REQUEST`, and `CANCEL_FRIEND_REQUEST` handlers using the existing Spring JDBC repositories and action-matrix error codes.
+- Accepting a pending request now resolves it and inserts the friendship transactionally; a repeated decision returns `CONFLICT`. Decisions/cancellations publish `FRIEND_REQUEST_CHANGED` after commit to the other participant.
+- Connected the Friend Requests tab to `SocketClient` for incoming/outgoing pending requests, name filtering, accept/decline, cancellation, and refreshes on server events. Accepting refreshes the current user's friend list.
+- Added handler/UI tests and PostgreSQL integration coverage for persisted decisions, duplicate acceptance, cancellation, and change events.
+
+Verification: Targeted U7 handler and client tests passed. PostgreSQL integration tests require the local database and were not yet run against a live database.
+
+By hand: Run the U6-U9 combined manual test guide after the remaining social features are implemented. PostgreSQL-backed verification is still needed where the integration suite reports skips.
+
 ## 2026-11-23 — Implement real User login for Issue U1 handover
 
 Tool: AI assistant (Copilot SDK in VS Code).

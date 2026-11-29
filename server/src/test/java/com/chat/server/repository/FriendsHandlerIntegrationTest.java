@@ -11,11 +11,16 @@ import com.chat.common.dto.common.PageResult;
 import com.chat.common.dto.social.FriendInfo;
 import com.chat.common.dto.social.FriendListRequest;
 import com.chat.common.dto.social.FriendRequestTarget;
+import com.chat.common.dto.social.FriendRequestDecisionRequest;
+import com.chat.common.dto.social.FriendRequestInfo;
+import com.chat.common.dto.social.FriendRequestListRequest;
 import com.chat.common.dto.social.UserTarget;
 import com.chat.common.dto.user.UserSearchRequest;
 import com.chat.common.dto.user.UserSummary;
 import com.chat.common.enums.ActionType;
 import com.chat.common.enums.ErrorCode;
+import com.chat.common.enums.FriendRequestDecision;
+import com.chat.common.enums.FriendRequestDirection;
 import com.chat.common.enums.FriendRequestStatus;
 import com.chat.common.enums.PresenceStatus;
 import com.chat.common.enums.UserRole;
@@ -23,6 +28,9 @@ import com.chat.server.config.ProtocolConfig;
 import com.chat.server.handler.ActionHandler;
 import com.chat.server.handler.impl.BlockUserHandler;
 import com.chat.server.handler.impl.ListFriendsHandler;
+import com.chat.server.handler.impl.ListFriendRequestsHandler;
+import com.chat.server.handler.impl.RespondFriendRequestHandler;
+import com.chat.server.handler.impl.CancelFriendRequestHandler;
 import com.chat.server.handler.impl.RemoveFriendHandler;
 import com.chat.server.handler.impl.SearchUsersHandler;
 import com.chat.server.handler.impl.SendFriendRequestHandler;
@@ -44,6 +52,9 @@ import org.springframework.context.annotation.Import;
   ProtocolConfig.class,
   OnlineSessionRegistry.class,
   ListFriendsHandler.class,
+  ListFriendRequestsHandler.class,
+  RespondFriendRequestHandler.class,
+  CancelFriendRequestHandler.class,
   SearchUsersHandler.class,
   SendFriendRequestHandler.class,
   RemoveFriendHandler.class,
@@ -58,6 +69,9 @@ class FriendsHandlerIntegrationTest extends RepositoryTestSupport {
   @Autowired ListFriendsHandler listFriendsHandler;
   @Autowired SearchUsersHandler searchUsersHandler;
   @Autowired SendFriendRequestHandler sendFriendRequestHandler;
+  @Autowired ListFriendRequestsHandler listFriendRequestsHandler;
+  @Autowired RespondFriendRequestHandler respondFriendRequestHandler;
+  @Autowired CancelFriendRequestHandler cancelFriendRequestHandler;
   @Autowired RemoveFriendHandler removeFriendHandler;
   @Autowired @Qualifier("com.chat.server.handler.impl.BlockUserHandler") ActionHandler blockUserHandler;
 
@@ -153,6 +167,88 @@ class FriendsHandlerIntegrationTest extends RepositoryTestSupport {
       throw new AssertionError(exception);
     } finally {
       jdbc.update("DELETE FROM users WHERE user_id IN (?, ?)", alice, bob);
+    }
+  }
+
+  @Test
+  void friendRequestActionsPersistDecisionsAndPublishChanges() throws Exception {
+    long alice = newUser("u7RequestSender");
+    long bob = newUser("u7RequestReceiver");
+    long carol = newUser("u7RequestThird");
+    long incomingId = friendRequests.insertPending(alice, bob);
+    long outgoingId = friendRequests.insertPending(bob, carol);
+
+    SessionContext aliceSession = authenticatedSession(alice, "sender");
+    SessionContext carolSession = authenticatedSession(carol, "third");
+    StringWriter aliceOutput = new StringWriter();
+    StringWriter carolOutput = new StringWriter();
+    ClientConnection aliceConnection =
+        new ClientConnection(new Socket(), new BufferedWriter(aliceOutput), aliceSession);
+    ClientConnection carolConnection =
+        new ClientConnection(new Socket(), new BufferedWriter(carolOutput), carolSession);
+    sessions.registerConnection(aliceConnection);
+    sessions.bindSession(aliceSession);
+    sessions.registerConnection(carolConnection);
+    sessions.bindSession(carolSession);
+
+    try {
+      ResponseEnvelope listed =
+          listFriendRequestsHandler.handle(
+              request(
+                  ActionType.LIST_FRIEND_REQUESTS,
+                  new FriendRequestListRequest(
+                      "u7RequestSender",
+                      FriendRequestStatus.PENDING,
+                      FriendRequestDirection.INCOMING,
+                      new PageRequest(0, 20))),
+              authenticatedSession(bob, "receiver"));
+      assertTrue(listed.success());
+      JavaType requestPageType =
+          mapper
+              .getTypeFactory()
+              .constructParametricType(PageResult.class, FriendRequestInfo.class);
+      PageResult<FriendRequestInfo> incomingPage =
+          mapper.treeToValue(listed.data(), requestPageType);
+      assertEquals(1, incomingPage.items().size());
+      assertEquals(incomingId, incomingPage.items().get(0).friendRequestId());
+
+      ResponseEnvelope accepted =
+          respondFriendRequestHandler.handle(
+              request(
+                  ActionType.RESPOND_FRIEND_REQUEST,
+                  new FriendRequestDecisionRequest(incomingId, FriendRequestDecision.ACCEPT)),
+              authenticatedSession(bob, "receiver"));
+      assertTrue(accepted.success());
+      assertEquals(
+          FriendRequestStatus.ACCEPTED, friendRequests.findById(incomingId).orElseThrow().status());
+      assertTrue(friendships.areFriends(alice, bob));
+      assertTrue(aliceOutput.toString().contains("\"FRIEND_REQUEST_CHANGED\""));
+      assertTrue(aliceOutput.toString().contains("\"ACCEPTED\""));
+
+      ResponseEnvelope repeatedDecision =
+          respondFriendRequestHandler.handle(
+              request(
+                  ActionType.RESPOND_FRIEND_REQUEST,
+                  new FriendRequestDecisionRequest(incomingId, FriendRequestDecision.ACCEPT)),
+              authenticatedSession(bob, "receiver"));
+      assertFalse(repeatedDecision.success());
+      assertEquals(ErrorCode.CONFLICT, repeatedDecision.errorCode());
+
+      ResponseEnvelope canceled =
+          cancelFriendRequestHandler.handle(
+              request(
+                  ActionType.CANCEL_FRIEND_REQUEST,
+                  new com.chat.common.dto.social.FriendRequestIdTarget(outgoingId)),
+              authenticatedSession(bob, "receiver"));
+      assertTrue(canceled.success());
+      assertEquals(
+          FriendRequestStatus.CANCELED, friendRequests.findById(outgoingId).orElseThrow().status());
+      assertTrue(carolOutput.toString().contains("\"FRIEND_REQUEST_CHANGED\""));
+      assertTrue(carolOutput.toString().contains("\"CANCELED\""));
+    } finally {
+      sessions.unregisterConnection(aliceConnection);
+      sessions.unregisterConnection(carolConnection);
+      jdbc.update("DELETE FROM users WHERE user_id IN (?, ?, ?)", alice, bob, carol);
     }
   }
 
