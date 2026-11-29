@@ -29,6 +29,7 @@ import com.chat.server.handler.ActionHandler;
 import com.chat.server.handler.impl.BlockUserHandler;
 import com.chat.server.handler.impl.ListFriendsHandler;
 import com.chat.server.handler.impl.ListFriendRequestsHandler;
+import com.chat.server.handler.impl.ListOnlineFriendsHandler;
 import com.chat.server.handler.impl.RespondFriendRequestHandler;
 import com.chat.server.handler.impl.CancelFriendRequestHandler;
 import com.chat.server.handler.impl.RemoveFriendHandler;
@@ -52,6 +53,7 @@ import org.springframework.context.annotation.Import;
   ProtocolConfig.class,
   OnlineSessionRegistry.class,
   ListFriendsHandler.class,
+  ListOnlineFriendsHandler.class,
   ListFriendRequestsHandler.class,
   RespondFriendRequestHandler.class,
   CancelFriendRequestHandler.class,
@@ -70,6 +72,7 @@ class FriendsHandlerIntegrationTest extends RepositoryTestSupport {
   @Autowired SearchUsersHandler searchUsersHandler;
   @Autowired SendFriendRequestHandler sendFriendRequestHandler;
   @Autowired ListFriendRequestsHandler listFriendRequestsHandler;
+  @Autowired ListOnlineFriendsHandler listOnlineFriendsHandler;
   @Autowired RespondFriendRequestHandler respondFriendRequestHandler;
   @Autowired CancelFriendRequestHandler cancelFriendRequestHandler;
   @Autowired RemoveFriendHandler removeFriendHandler;
@@ -249,6 +252,40 @@ class FriendsHandlerIntegrationTest extends RepositoryTestSupport {
       sessions.unregisterConnection(aliceConnection);
       sessions.unregisterConnection(carolConnection);
       jdbc.update("DELETE FROM users WHERE user_id IN (?, ?, ?)", alice, bob, carol);
+    }
+
+    @Test
+    void listsOnlyOnlineFriendsFromPostgresFriendships() throws Exception {
+      long owner = newUser("u8OnlineOwner");
+      long onlineFriend = newUser("u8OnlineFriend");
+      long offlineFriend = newUser("u8OfflineFriend");
+      friendships.insert(owner, onlineFriend, null);
+      friendships.insert(owner, offlineFriend, null);
+
+      SessionContext onlineSession = authenticatedSession(onlineFriend, "online");
+      ClientConnection onlineConnection =
+          new ClientConnection(new Socket(), new BufferedWriter(new StringWriter()), onlineSession);
+      sessions.registerConnection(onlineConnection);
+      sessions.bindSession(onlineSession);
+
+      try {
+        ResponseEnvelope response =
+            listOnlineFriendsHandler.handle(
+                request(
+                    ActionType.LIST_ONLINE_FRIENDS,
+                    new FriendListRequest("u8Online", new PageRequest(0, 20))),
+                authenticatedSession(owner, "owner"));
+        assertTrue(response.success());
+        JavaType pageType =
+            mapper.getTypeFactory().constructParametricType(PageResult.class, FriendInfo.class);
+        PageResult<FriendInfo> page = mapper.treeToValue(response.data(), pageType);
+        assertEquals(1, page.items().size());
+        assertEquals(onlineFriend, page.items().get(0).user().userId());
+        assertEquals(PresenceStatus.ONLINE, page.items().get(0).user().presence());
+      } finally {
+        sessions.unregisterConnection(onlineConnection);
+        jdbc.update("DELETE FROM users WHERE user_id IN (?, ?, ?)", owner, onlineFriend, offlineFriend);
+      }
     }
   }
 

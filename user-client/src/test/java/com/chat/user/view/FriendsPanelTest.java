@@ -49,9 +49,18 @@ class FriendsPanelTest {
             friendInfo(1L, "mai.anh", "Lê Mai Anh", PresenceStatus.ONLINE),
             friendInfo(2L, "minh.tran", "Trần Minh", PresenceStatus.OFFLINE),
             friendInfo(3L, "lan.pham", "Phạm Lan", PresenceStatus.ONLINE));
+    AtomicReference<ActionType> onlineAction = new AtomicReference<>();
     FriendsPanel panel =
         newPanel(
             (action, payload) -> {
+              if (action == ActionType.LIST_ONLINE_FRIENDS) {
+                onlineAction.set(action);
+                List<FriendInfo> online =
+                    serverFriends.stream()
+                        .filter(friend -> friend.user().presence() == PresenceStatus.ONLINE)
+                        .toList();
+                return success(new PageResult<>(online, 0, 100, online.size(), 1));
+              }
               assertEquals(ActionType.LIST_FRIENDS, action);
               return success(new PageResult<>(serverFriends, 0, 100, 3, 1));
             },
@@ -73,6 +82,8 @@ class FriendsPanelTest {
 
     panel.getSearchField().setText("");
     panel.getOnlineOnlyToggle().doClick();
+    flushEdt();
+    assertEquals(ActionType.LIST_ONLINE_FRIENDS, onlineAction.get());
     assertEquals(2, panel.getVisibleFriends().size());
     assertTrue(panel.getVisibleFriends().stream().allMatch(FriendEntry::online));
   }
@@ -85,13 +96,22 @@ class FriendsPanelTest {
             friendInfo(2L, "minh.tran", "Trần Minh", PresenceStatus.OFFLINE));
     FriendsPanel panel =
         newPanel(
-            (action, payload) -> success(new PageResult<>(serverFriends, 0, 100, 2, 1)),
+            (action, payload) -> {
+              List<FriendInfo> result =
+                  action == ActionType.LIST_ONLINE_FRIENDS
+                      ? serverFriends.stream()
+                          .filter(friend -> friend.user().presence() == PresenceStatus.ONLINE)
+                          .toList()
+                      : serverFriends;
+              return success(new PageResult<>(result, 0, 100, result.size(), 1));
+            },
             (friend, action) -> false,
             friend -> {});
 
     panel.refreshFriends();
     flushEdt();
     panel.getOnlineOnlyToggle().doClick();
+    flushEdt();
     assertEquals(1, panel.getVisibleFriends().size());
 
     panel.updatePresence(2L, true);

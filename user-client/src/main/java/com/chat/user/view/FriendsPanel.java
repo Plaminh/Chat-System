@@ -68,6 +68,7 @@ public final class FriendsPanel extends JPanel {
   private final List<FriendEntry> friends = new ArrayList<>();
   private final List<UserSummary> userSearchResults = new ArrayList<>();
   private final Set<Long> sentRequestUserIds = new HashSet<>();
+  private final Set<Long> onlineFriendIds = new HashSet<>();
 
   private final JTabbedPane tabs = new JTabbedPane();
   private final JTextField searchField = ChatTheme.createTextField(24);
@@ -169,13 +170,16 @@ public final class FriendsPanel extends JPanel {
     String raw = searchField.getText().trim();
     String query = raw.isEmpty() ? null : raw;
     long seq = ++friendsRequestSeq;
+    boolean onlyOnline = onlineOnly.isSelected();
     showFriendsFeedback("Loading friends...", ChatTheme.TEXT_MUTED);
     requestSender
-        .apply(ActionType.LIST_FRIENDS, new FriendListRequest(query, new PageRequest(0, FRIENDS_PAGE_SIZE)))
+        .apply(
+            onlyOnline ? ActionType.LIST_ONLINE_FRIENDS : ActionType.LIST_FRIENDS,
+            new FriendListRequest(query, new PageRequest(0, FRIENDS_PAGE_SIZE)))
         .whenComplete(
             (response, error) ->
                 SwingUtilities.invokeLater(
-                    () -> handleFriendsListResponse(seq, response, error)));
+                    () -> handleFriendsListResponse(seq, onlyOnline, response, error)));
   }
 
   public void searchUsers() {
@@ -202,17 +206,18 @@ public final class FriendsPanel extends JPanel {
   }
 
   public void updatePresence(long userId, boolean online) {
-    boolean friendsUpdated = false;
+    if (online) {
+      onlineFriendIds.add(userId);
+    } else {
+      onlineFriendIds.remove(userId);
+    }
     for (int index = 0; index < friends.size(); index++) {
       FriendEntry current = friends.get(index);
       if (current.userId() == userId && current.online() != online) {
         friends.set(index, current.withOnline(online));
-        friendsUpdated = true;
       }
     }
-    if (friendsUpdated) {
-      renderFriends();
-    }
+    renderFriends();
 
     PresenceStatus nextStatus = online ? PresenceStatus.ONLINE : PresenceStatus.OFFLINE;
     boolean searchUpdated = false;
@@ -235,7 +240,8 @@ public final class FriendsPanel extends JPanel {
     }
   }
 
-  private void handleFriendsListResponse(long seq, ResponseEnvelope response, Throwable error) {
+  private void handleFriendsListResponse(
+      long seq, boolean onlineOnlyQuery, ResponseEnvelope response, Throwable error) {
     if (seq != friendsRequestSeq) {
       return;
     }
@@ -253,10 +259,24 @@ public final class FriendsPanel extends JPanel {
     }
     try {
       PageResult<FriendInfo> page = decoder.decodePage(response.data(), FriendInfo.class);
-      friends.clear();
+      onlineFriendIds.clear();
+      if (!onlineOnlyQuery) {
+        friends.clear();
+      }
       if (page != null) {
         for (FriendInfo info : page.items()) {
-          friends.add(toFriendEntry(info));
+          FriendEntry entry = toFriendEntry(info);
+          int existingIndex = indexOfFriend(entry.userId());
+          if (existingIndex >= 0) {
+            friends.set(existingIndex, entry);
+          } else {
+            friends.add(entry);
+          }
+          if (entry.online()) {
+            onlineFriendIds.add(entry.userId());
+          } else {
+            onlineFriendIds.remove(entry.userId());
+          }
         }
       }
       hasLoadedFriends = true;
@@ -384,7 +404,7 @@ public final class FriendsPanel extends JPanel {
                 onFriendFilterChanged();
               }
             });
-    onlineOnly.addActionListener(event -> renderFriends());
+    onlineOnly.addActionListener(event -> refreshFriends());
     return panel;
   }
 
@@ -447,7 +467,10 @@ public final class FriendsPanel extends JPanel {
   private void renderFriends() {
     String filter = searchField.getText().trim().toLowerCase(Locale.ROOT);
     boolean onlyOnline = onlineOnly.isSelected();
-    visibleFriends = controller.filterFriends(friends, Set.of(), filter, onlyOnline);
+    visibleFriends =
+        controller.filterFriends(friends, Set.of(), filter, false).stream()
+            .filter(friend -> !onlyOnline || onlineFriendIds.contains(friend.userId()))
+            .toList();
 
     friendList.removeAll();
     if (visibleFriends.isEmpty()) {
@@ -596,6 +619,7 @@ public final class FriendsPanel extends JPanel {
       return;
     }
     friends.removeIf(entry -> entry.userId() == friend.userId());
+    onlineFriendIds.remove(friend.userId());
     sentRequestUserIds.remove(friend.userId());
     if (action == RelationshipAction.BLOCK) {
       userSearchResults.removeIf(user -> user.userId() == friend.userId());
@@ -639,6 +663,15 @@ public final class FriendsPanel extends JPanel {
 
   private boolean isFriend(long userId) {
     return friends.stream().anyMatch(friend -> friend.userId() == userId);
+  }
+
+  private int indexOfFriend(long userId) {
+    for (int index = 0; index < friends.size(); index++) {
+      if (friends.get(index).userId() == userId) {
+        return index;
+      }
+    }
+    return -1;
   }
 
   private static FriendEntry toFriendEntry(FriendInfo info) {
