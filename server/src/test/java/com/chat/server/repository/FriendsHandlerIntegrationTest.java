@@ -253,9 +253,10 @@ class FriendsHandlerIntegrationTest extends RepositoryTestSupport {
       sessions.unregisterConnection(carolConnection);
       jdbc.update("DELETE FROM users WHERE user_id IN (?, ?, ?)", alice, bob, carol);
     }
+  }
 
-    @Test
-    void listsOnlyOnlineFriendsFromPostgresFriendships() throws Exception {
+  @Test
+  void listsOnlyOnlineFriendsFromPostgresFriendships() throws Exception {
       long owner = newUser("u8OnlineOwner");
       long onlineFriend = newUser("u8OnlineFriend");
       long offlineFriend = newUser("u8OfflineFriend");
@@ -287,7 +288,6 @@ class FriendsHandlerIntegrationTest extends RepositoryTestSupport {
         jdbc.update("DELETE FROM users WHERE user_id IN (?, ?, ?)", owner, onlineFriend, offlineFriend);
       }
     }
-  }
 
   private RequestEnvelope request(ActionType action, Object payload) {
     return new RequestEnvelope("u6-integration", action, mapper.valueToTree(payload));
