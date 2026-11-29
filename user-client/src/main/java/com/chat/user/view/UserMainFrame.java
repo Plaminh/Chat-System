@@ -1,5 +1,12 @@
 package com.chat.user.view;
 
+import com.chat.common.dto.EventEnvelope;
+import com.chat.common.dto.event.FriendRequestEvent;
+import com.chat.common.dto.social.FriendRequestInfo;
+import com.chat.common.dto.social.PresenceUpdate;
+import com.chat.common.enums.FriendRequestStatus;
+import com.chat.common.enums.MessageType;
+import com.chat.common.enums.PresenceStatus;
 import com.chat.common.ui.ChatTheme;
 import com.chat.user.component.UserNavigationSidebar;
 import com.chat.user.controller.FriendsController;
@@ -9,6 +16,7 @@ import com.chat.user.model.GroupConversation;
 import com.chat.user.model.UserProfile;
 import com.chat.user.model.UserSessionState;
 import com.chat.user.network.SocketClient;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Color;
@@ -29,6 +37,7 @@ import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.SwingConstants;
+import javax.swing.SwingUtilities;
 
 public final class UserMainFrame extends JPanel {
   public enum Destination {
@@ -62,7 +71,9 @@ public final class UserMainFrame extends JPanel {
   private final List<UserProfile> knownProfiles = new ArrayList<>();
   private final JLabel headerTitle = new JLabel();
   private final JLabel headerBreadcrumb = new JLabel();
+  private final JLabel footerStatusLabel = new JLabel("● Workspace Ready");
   private ChatWorkspacePanel chatWorkspace;
+  private FriendsPanel friendsPanel;
   private GroupsPanel groupsPanel;
   private Destination activeDestination;
   private final FriendsController friendsController = new FriendsController();
@@ -87,13 +98,27 @@ public final class UserMainFrame extends JPanel {
             sessionState.getProfile().fullName(),
             sessionState.getProfile().username(),
             this::showDestination);
-    navigationSidebar.getSignOutButton().addActionListener(event -> signOutHandler.run());
+    navigationSidebar
+        .getSignOutButton()
+        .addActionListener(
+            event -> {
+              if (this.socketClient != null) {
+                this.socketClient.setEventListener(null);
+              }
+              this.signOutHandler.run();
+            });
     ChatTheme.applyGlobalDefaults();
     buildLayout();
     for (Destination destination : Destination.values()) {
       registerView(destination, createPlaceholder(destination));
     }
     installSampleViews();
+    if (this.socketClient != null) {
+      this.socketClient.setEventListener(this::handleServerEvent);
+      if (this.socketClient.isConnected() && friendsPanel != null) {
+        friendsPanel.refreshFriends();
+      }
+    }
     showDestination(Destination.CHATS);
   }
 
@@ -119,6 +144,8 @@ public final class UserMainFrame extends JPanel {
     JComponent destinationView = views.get(destination);
     if (destinationView instanceof ProfileSettingsPanel profileSettingsPanel) {
       profileSettingsPanel.refreshProfile();
+    } else if (destinationView instanceof FriendsPanel panel) {
+      panel.refreshFriends();
     }
     headerTitle.setText(destination.label());
     headerBreadcrumb.setText("Console  \u203a  Workspace  \u203a  " + destination.label());
@@ -214,13 +241,12 @@ public final class UserMainFrame extends JPanel {
             BorderFactory.createMatteBorder(1, 0, 0, 0, ChatTheme.BORDER),
             BorderFactory.createEmptyBorder(ChatTheme.SPACE_SM, ChatTheme.SPACE_MD,
                 ChatTheme.SPACE_SM, ChatTheme.SPACE_MD)));
-    JLabel status = new JLabel("● Workspace Ready  |  Sample data only");
-    status.setFont(ChatTheme.FONT_SMALL);
-    status.setForeground(ChatTheme.TEXT_SECONDARY);
+    footerStatusLabel.setFont(ChatTheme.FONT_SMALL);
+    footerStatusLabel.setForeground(ChatTheme.TEXT_SECONDARY);
     JLabel version = new JLabel("Chat System — User Client UI (Version 1.0)");
     version.setFont(ChatTheme.FONT_SMALL);
     version.setForeground(ChatTheme.TEXT_MUTED);
-    footer.add(status, BorderLayout.WEST);
+    footer.add(footerStatusLabel, BorderLayout.WEST);
     footer.add(version, BorderLayout.EAST);
     return footer;
   }
@@ -229,16 +255,8 @@ public final class UserMainFrame extends JPanel {
     UserProfile currentUser = sessionState.getProfile();
     blockedByMeUsernames.add("blocked.user");
     blockedMeUsernames.add("thu.nguyen");
-    List<FriendEntry> friends = FriendsPanel.createSampleFriends();
     List<UserProfile> directory = FriendRequestsSearchPanel.createSampleDirectory();
-    friends.forEach(friend -> friendUsernames.add(friend.username()));
     knownProfiles.addAll(directory);
-    for (FriendEntry friend : friends) {
-      if (knownProfiles.stream()
-          .noneMatch(profile -> profile.username().equalsIgnoreCase(friend.username()))) {
-        knownProfiles.add(friend.profile());
-      }
-    }
 
     chatWorkspace =
         new ChatWorkspacePanel(
@@ -246,10 +264,9 @@ public final class UserMainFrame extends JPanel {
     chatWorkspace.setActionHandlers(
         this::openHistorySearch, this::openSpamReport, this::openWritingAssist);
 
-    FriendsPanel friendsPanel =
+    friendsPanel =
         new FriendsPanel(
-            friends,
-            blockedByMeUsernames,
+            socketClient,
             this::confirmFriendAction,
             friend -> openChat(friend.username(), friend.fullName()),
             friend -> {
@@ -347,19 +364,52 @@ public final class UserMainFrame extends JPanel {
         .setVisible(true);
   }
 
+  private void handleServerEvent(EventEnvelope event) {
+    if (event == null || socketClient == null) {
+      return;
+    }
+    try {
+      if (event.type() == MessageType.PRESENCE_CHANGED) {
+        PresenceUpdate update = socketClient.decodeData(event.data(), PresenceUpdate.class);
+        if (update != null && friendsPanel != null) {
+          SwingUtilities.invokeLater(
+              () ->
+                  friendsPanel.updatePresence(
+                      update.userId(), update.presence() == PresenceStatus.ONLINE));
+        }
+      } else if (event.type() == MessageType.FRIEND_REQUEST_CHANGED) {
+        FriendRequestEvent requestEvent =
+            socketClient.decodeData(event.data(), FriendRequestEvent.class);
+        if (requestEvent != null) {
+          SwingUtilities.invokeLater(
+              () -> handleFriendRequestEvent(requestEvent.friendRequest()));
+        }
+      }
+    } catch (JsonProcessingException ignored) {
+    }
+  }
+
+  private void handleFriendRequestEvent(FriendRequestInfo info) {
+    if (info.status() == FriendRequestStatus.PENDING) {
+      footerStatusLabel.setText(
+          "● New friend request from @" + info.sender().username());
+    } else if (info.status() == FriendRequestStatus.ACCEPTED && friendsPanel != null) {
+      friendsPanel.refreshFriends();
+    }
+  }
+
   private boolean confirmFriendAction(
       FriendEntry friend, FriendsPanel.RelationshipAction action) {
-    String actionLabel =
-        action == FriendsPanel.RelationshipAction.BLOCK ? "block" : "remove as a friend";
-    return JOptionPane.showConfirmDialog(
-            this,
-            "Are you sure you want to "
-                + actionLabel
-                + " @"
+    String prompt =
+        action == FriendsPanel.RelationshipAction.BLOCK
+            ? "Are you sure you want to block @"
                 + friend.username()
-                + " in the sample data?",
-            "Confirm Action",
-            JOptionPane.YES_NO_OPTION)
+                + "? This will remove them from your friends list and cancel pending requests."
+            : "Are you sure you want to remove @"
+                + friend.username()
+                + " from your friends list?";
+    return JOptionPane.showConfirmDialog(
+            this, prompt, "Confirm Action", JOptionPane.YES_NO_OPTION)
         == JOptionPane.YES_OPTION;
   }
 

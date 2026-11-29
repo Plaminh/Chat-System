@@ -1,5 +1,24 @@
 # AI-LOG.md — Java Chat System (CSC13008)
 
+## 2026-11-29 — Implement Friends List and Social Actions for Issue U6
+
+Tool: Antigravity (Gemini 4 Hydrogen).
+
+Asked for: Implement Issue U6 (Friends List: display and filter friends by name with live online/offline status, search users by name and send friend requests, unfriend, block user and cancel pending requests/friendship) on `feature/user-client-v2`, without modifying `common`, `admin-client`, or the DB schema, and add a Vietnamese U6 test guide to `huongdan.md`.
+
+Kept: Existing four Maven modules, `common` DTOs/enums/contracts, PostgreSQL schema and existing Spring JDBC repositories (`FriendshipRepository`, `FriendRequestRepository`, `UserBlockRepository`, `UserRepository`), `SessionLifecycle` `PRESENCE_CHANGED` broadcasting, and unrelated U1-U5/Admin files.
+
+Changed:
+- Added server handlers in `server/src/main/java/com/chat/server/handler/impl/`: `ListFriendsHandler` (`LIST_FRIENDS`), `SearchUsersHandler` (`SEARCH_USERS`), `SendFriendRequestHandler` (`SEND_FRIEND_REQUEST`, pushing `FRIEND_REQUEST_CHANGED` to online receiver and returning `BLOCKED_RELATIONSHIP`/`ALREADY_EXISTS` per contract), `RemoveFriendHandler` (`REMOVE_FRIEND`), `BlockUserHandler` (`BLOCK_USER` with `@Transactional` calling `UserBlockRepository.block`, `FriendshipRepository.delete`, and `FriendRequestRepository.cancelPendingBetween`), and `SocialSummarySupport`.
+- Updated `SocketClient` (`user-client`) with `decodePage` and `volatile` `eventListener`; added `userId`/`withOnline` to `FriendEntry`; updated `FriendsController.filterFriends` to match both `fullName` and `username`.
+- Replaced sample friend data in `FriendsPanel` and `UserMainFrame` with real `SocketClient` calls (`LIST_FRIENDS`, `SEARCH_USERS`, `SEND_FRIEND_REQUEST`, `REMOVE_FRIEND`, `BLOCK_USER`), added the "Find & Add Friends" tab in `FriendsPanel`, and wired `UserMainFrame` event listener for live `PRESENCE_CHANGED` and `FRIEND_REQUEST_CHANGED` updates.
+- Added `FriendsActionHandlerTest`, `FriendsHandlerIntegrationTest`, and updated `FriendsPanelTest`.
+- Added the U6 manual testing guide to untracked `huongdan.md`.
+
+Verification: Focused unit tests (`FriendsPanelTest`, `UserMainFrameTest`, `FriendsActionHandlerTest`) and `mvn clean verify` (see final report for exact counts and skipped PostgreSQL integration tests).
+
+By hand: Developer must start PostgreSQL (`docker compose up -d`), run `mvn clean verify` with live DB so `FriendsHandlerIntegrationTest` executes without skipping, perform manual two-client testing per `huongdan.md`, take screenshots, commit with their own Git account, and merge to `dev` when ready.
+
 ## 2026-11-23 — Implement real User login for Issue U1 handover
 
 Tool: AI assistant (Copilot SDK in VS Code).

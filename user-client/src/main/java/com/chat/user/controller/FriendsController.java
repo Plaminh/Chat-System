@@ -25,7 +25,11 @@ public final class FriendsController {
     String filter = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
     return friends.stream()
         .filter(friend -> !isBlocked(friend.username(), blockedUsernames))
-        .filter(friend -> filter.isEmpty() || friend.fullName().toLowerCase(Locale.ROOT).contains(filter))
+        .filter(
+            friend ->
+                filter.isEmpty()
+                    || friend.fullName().toLowerCase(Locale.ROOT).contains(filter)
+                    || friend.username().toLowerCase(Locale.ROOT).contains(filter))
         .filter(friend -> !onlyOnline || friend.online())
         .toList();
   }
