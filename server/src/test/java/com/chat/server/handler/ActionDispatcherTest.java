@@ -102,6 +102,7 @@ class ActionDispatcherTest {
         ResponseEnvelope response = dispatchDuplicateKey(ActionType.REGISTER, new SessionContext("conn-1"));
         assertFalse(response.success());
         assertEquals(ErrorCode.ALREADY_EXISTS, response.errorCode());
+        assertEquals("Username or email already exists", response.message());
     }
 
     @Test

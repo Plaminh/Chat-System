@@ -60,18 +60,18 @@ public class SessionLifecycle {
     session.clearDatabaseSession();
     session.clear();
 
-    if (databaseUserId != null
-        && !registry.isUserOnline(databaseUserId)) {
+    if (databaseUserId != null && !registry.isUserOnline(databaseUserId)) {
       broadcastPresence(databaseUserId, PresenceStatus.OFFLINE);
     }
   }
 
   private void broadcastPresence(long databaseUserId, PresenceStatus status) {
     List<Long> friendIds = friendships.findFriendIds(databaseUserId);
-    PresenceUpdate payload =
-        new PresenceUpdate(databaseUserId, status, OffsetDateTime.now());
+    PresenceUpdate payload = new PresenceUpdate(databaseUserId, status, OffsetDateTime.now());
     EventEnvelope event =
-        new EventEnvelope(UUID.randomUUID().toString(), MessageType.PRESENCE_CHANGED,
+        new EventEnvelope(
+            UUID.randomUUID().toString(),
+            MessageType.PRESENCE_CHANGED,
             mapper.valueToTree(payload));
     for (Long friendId : friendIds) {
       registry.sendToUser(friendId, event);

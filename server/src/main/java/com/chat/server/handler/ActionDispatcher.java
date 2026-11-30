@@ -92,7 +92,10 @@ public class ActionDispatcher {
             return error(requestId, ErrorCode.VALIDATION_FAILED, exception.getMessage());
         } catch (DuplicateKeyException exception) {
             if (ALREADY_EXISTS_ACTIONS.contains(action)) {
-                return error(requestId, ErrorCode.ALREADY_EXISTS, "Resource already exists");
+                String message = action == ActionType.REGISTER
+                        ? "Username or email already exists"
+                        : "Resource already exists";
+                return error(requestId, ErrorCode.ALREADY_EXISTS, message);
             }
             return error(requestId, ErrorCode.CONFLICT, "Request conflicts with the current state");
         } catch (IllegalArgumentException exception) {

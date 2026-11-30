@@ -3,10 +3,12 @@ package com.chat.user.network;
 import com.chat.common.dto.EventEnvelope;
 import com.chat.common.dto.RequestEnvelope;
 import com.chat.common.dto.ResponseEnvelope;
+import com.chat.common.dto.common.PageResult;
 import com.chat.common.enums.ActionType;
 import com.chat.common.protocol.JsonLineReader;
 import com.chat.common.protocol.ProtocolConstants;
 import com.chat.common.protocol.ProtocolValidator;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -41,7 +43,7 @@ public final class SocketClient implements AutoCloseable {
     private Socket socket;
     private BufferedWriter writer;
     private Thread readerThread;
-    private Consumer<EventEnvelope> eventListener;
+    private volatile Consumer<EventEnvelope> eventListener;
     private volatile boolean connected;
 
     public SocketClient() {}
@@ -111,6 +113,15 @@ public final class SocketClient implements AutoCloseable {
                     }
                 })
                 .thenCompose(ignored -> sendAsync(action, payload));
+    }
+
+    public <T> T decodeData(JsonNode data, Class<T> dataType) throws JsonProcessingException {
+        return mapper.treeToValue(data, dataType);
+    }
+
+    public <T> PageResult<T> decodePage(JsonNode data, Class<T> itemType) throws JsonProcessingException {
+        return mapper.treeToValue(
+                data, mapper.getTypeFactory().constructParametricType(PageResult.class, itemType));
     }
 
     private void listenLoop() {

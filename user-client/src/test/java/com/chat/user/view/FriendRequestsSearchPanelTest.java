@@ -1,125 +1,183 @@
 package com.chat.user.view;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.chat.user.model.FriendRequest;
+import com.chat.common.dto.ResponseEnvelope;
+import com.chat.common.dto.common.PageRequest;
+import com.chat.common.dto.common.PageResult;
+import com.chat.common.dto.social.FriendRequestDecisionRequest;
+import com.chat.common.dto.social.FriendRequestIdTarget;
+import com.chat.common.dto.social.FriendRequestInfo;
+import com.chat.common.dto.social.FriendRequestListRequest;
+import com.chat.common.dto.user.UserSummary;
+import com.chat.common.enums.AccountStatus;
+import com.chat.common.enums.ActionType;
+import com.chat.common.enums.FriendRequestDecision;
+import com.chat.common.enums.FriendRequestDirection;
+import com.chat.common.enums.FriendRequestStatus;
+import com.chat.common.enums.PresenceStatus;
+import com.chat.user.model.UserProfile;
+import com.chat.user.network.SocketClient;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 class FriendRequestsSearchPanelTest {
+  private static final OffsetDateTime CREATED_AT =
+      OffsetDateTime.parse("2026-01-02T03:04:05Z");
+  private final ObjectMapper mapper = JsonMapper.builder().addModule(new JavaTimeModule()).build();
+
   @Test
-  void acceptingAndDecliningRequestsRemovesThemFromPendingList() {
-    FriendRequestsSearchPanel panel = createPanel(new HashSet<>());
+  void incomingRequestAcceptCallsServerAndRefreshesFriendList() throws Exception {
+    FriendRequestInfo pending = request(41L, "sender", "receiver", FriendRequestStatus.PENDING);
+    AtomicReference<ActionType> sentAction = new AtomicReference<>();
+    AtomicReference<Object> sentPayload = new AtomicReference<>();
+    AtomicInteger acceptedCallback = new AtomicInteger();
+    FriendRequestsSearchPanel panel =
+        createPanel(
+            List.of(pending),
+            sentAction,
+            sentPayload,
+            acceptedCallback,
+            FriendRequestDirection.INCOMING);
+    flushEdt();
 
     clickButton(panel, "Accept");
-    assertEquals(1, panel.getVisibleRequests().size());
+    flushEdt();
 
-    clickButton(panel, "Decline");
+    assertEquals(ActionType.RESPOND_FRIEND_REQUEST, sentAction.get());
+    FriendRequestDecisionRequest payload =
+        (FriendRequestDecisionRequest) sentPayload.get();
+    assertEquals(41L, payload.friendRequestId());
+    assertEquals(FriendRequestDecision.ACCEPT, payload.decision());
+    assertEquals(1, acceptedCallback.get());
     assertTrue(panel.getVisibleRequests().isEmpty());
   }
 
   @Test
-  void searchMatchesUsernameAndFullNameButExcludesBlockedUsers() {
-    HashSet<String> blocked = new HashSet<>();
-    blocked.add("blocked.user");
-    FriendRequestsSearchPanel panel = createPanel(blocked);
+  void outgoingRequestCanBeCanceledThroughItsId() throws Exception {
+    FriendRequestInfo pending = request(42L, "sender", "receiver", FriendRequestStatus.PENDING);
+    AtomicReference<ActionType> sentAction = new AtomicReference<>();
+    AtomicReference<Object> sentPayload = new AtomicReference<>();
+    FriendRequestsSearchPanel panel =
+        createPanel(
+            List.of(pending),
+            sentAction,
+            sentPayload,
+            new AtomicInteger(),
+            FriendRequestDirection.OUTGOING);
+    flushEdt();
 
-    panel.getSearchField().setText("minh.tran");
-    assertEquals(1, panel.getVisibleSearchResults().size());
-    assertEquals("minh.tran", panel.getVisibleSearchResults().get(0).username());
+    clickButton(panel, "Cancel");
+    flushEdt();
 
-    panel.getSearchField().setText("Võ Quang");
-    assertEquals(1, panel.getVisibleSearchResults().size());
-
-    panel.getSearchField().setText("blocked");
-    assertTrue(panel.getVisibleSearchResults().isEmpty());
+    assertEquals(ActionType.CANCEL_FRIEND_REQUEST, sentAction.get());
+    assertEquals(42L, ((FriendRequestIdTarget) sentPayload.get()).friendRequestId());
   }
 
   @Test
-  void acceptingRequestUpdatesItsSampleStatus() {
-    FriendRequestsSearchPanel panel = createPanel(new HashSet<>());
-    clickButton(panel, "Accept");
+  void requestSearchSendsNameFilterAndDirectionToServer() throws Exception {
+    AtomicReference<Object> sentPayload = new AtomicReference<>();
+    FriendRequestsSearchPanel panel =
+        createPanel(
+            List.of(),
+            new AtomicReference<>(),
+            sentPayload,
+            new AtomicInteger(),
+            FriendRequestDirection.INCOMING);
+    flushEdt();
 
-    List<FriendRequest> requests = panel.getRequests();
-    assertTrue(
-        requests.stream().anyMatch(request -> request.status() == FriendRequest.Status.ACCEPTED));
-    assertFalse(panel.getVisibleRequests().stream()
-        .anyMatch(request -> request.status() == FriendRequest.Status.ACCEPTED));
+    panel.getRequestFilterField().setText("Alice");
+    flushEdt();
+
+    FriendRequestListRequest payload = (FriendRequestListRequest) sentPayload.get();
+    assertEquals("Alice", payload.query());
+    assertEquals(FriendRequestDirection.INCOMING, payload.direction());
+    assertEquals(FriendRequestStatus.PENDING, payload.status());
+    assertEquals(new PageRequest(0, 100), payload.page());
   }
 
-  @Test
-  void sendsFriendRequestAndShowsExistingRelationshipState() {
-    HashSet<String> outgoing = new HashSet<>();
-    HashSet<String> friends = new HashSet<>();
+  private FriendRequestsSearchPanel createPanel(
+      List<FriendRequestInfo> requests,
+      AtomicReference<ActionType> sentAction,
+      AtomicReference<Object> sentPayload,
+      AtomicInteger acceptedCallback,
+      FriendRequestDirection direction) {
+    List<FriendRequestInfo> responseRequests = new ArrayList<>(requests);
     FriendRequestsSearchPanel panel =
         new FriendRequestsSearchPanel(
-            FriendRequestsSearchPanel.createSampleRequests(),
-            FriendRequestsSearchPanel.createSampleDirectory(),
+            new SocketClient(),
+            (action, payload) -> {
+              sentAction.set(action);
+              sentPayload.set(payload);
+              Object data;
+              if (action == ActionType.LIST_FRIEND_REQUESTS) {
+                data = new PageResult<>(responseRequests, 0, 100, responseRequests.size(), 1);
+              } else {
+                FriendRequestInfo original = responseRequests.get(0);
+                FriendRequestStatus status =
+                    action == ActionType.RESPOND_FRIEND_REQUEST
+                        ? FriendRequestStatus.ACCEPTED
+                        : FriendRequestStatus.CANCELED;
+                data =
+                    request(
+                        original.friendRequestId(),
+                        original.sender().username(),
+                        original.receiver().username(),
+                        status);
+              }
+              return CompletableFuture.completedFuture(
+                  new ResponseEnvelope(
+                      "request",
+                      true,
+                      mapper.valueToTree(data),
+                      null,
+                      null));
+            },
+            List.<UserProfile>of(),
             new HashSet<>(),
             new HashSet<>(),
-            friends,
-            outgoing,
-            profile -> {},
-            profile -> {});
-    panel.getSearchField().setText("blocked.user");
-
-    clickButton(panel, "Add Friend");
-
-    assertTrue(outgoing.contains("blocked.user"));
-    assertTrue(findButton(panel, "Request Sent") != null);
-
-    panel.getSearchField().setText("quang.vo");
-    javax.swing.JButton received = findButton(panel, "Request Received");
-    assertTrue(received != null);
-    assertFalse(received.isEnabled());
-
-    friends.add("blocked.user");
-    panel.getSearchField().setText("blocked.user");
-    javax.swing.JButton alreadyFriends = findButton(panel, "Friends");
-    assertTrue(alreadyFriends != null);
-    assertFalse(alreadyFriends.isEnabled());
-  }
-
-  @Test
-  void filtersPeopleWhoBlockedMeAsWellAsPeopleIBlocked() {
-    HashSet<String> blockedByMe = new HashSet<>();
-    HashSet<String> blockedMe = new HashSet<>();
-    blockedByMe.add("blocked.user");
-    blockedByMe.add("thu.nguyen");
-    blockedMe.add("minh.tran");
-    FriendRequestsSearchPanel panel =
-        new FriendRequestsSearchPanel(
-            FriendRequestsSearchPanel.createSampleRequests(),
-            FriendRequestsSearchPanel.createSampleDirectory(),
-            blockedByMe,
-            blockedMe,
             new HashSet<>(),
             new HashSet<>(),
             profile -> {},
-            profile -> {});
-
-    panel.getSearchField().setText("blocked.user");
-    assertTrue(panel.getVisibleSearchResults().isEmpty());
-    panel.getSearchField().setText("minh.tran");
-    assertTrue(panel.getVisibleSearchResults().isEmpty());
-    assertEquals(1, panel.getVisibleRequests().size());
-    assertEquals("quang.vo", panel.getVisibleRequests().get(0).requester().username());
+            profile -> {},
+            acceptedCallback::incrementAndGet);
+    panel.getDirectionSelector().setSelectedItem(direction);
+    panel.refreshRequests();
+    return panel;
   }
 
-  private FriendRequestsSearchPanel createPanel(HashSet<String> blocked) {
-    return new FriendRequestsSearchPanel(
-        FriendRequestsSearchPanel.createSampleRequests(),
-        FriendRequestsSearchPanel.createSampleDirectory(),
-        blocked,
-        profile -> {},
-        profile -> {});
+  private FriendRequestInfo request(
+      long id, String senderUsername, String receiverUsername, FriendRequestStatus status) {
+    return new FriendRequestInfo(
+        id,
+        summary(id, senderUsername),
+        summary(id + 1, receiverUsername),
+        status,
+        CREATED_AT,
+        status == FriendRequestStatus.PENDING ? null : CREATED_AT.plusMinutes(1));
   }
 
-  private void clickButton(FriendRequestsSearchPanel panel, String text) {
-    javax.swing.JButton button = findButton(panel, text);
+  private UserSummary summary(long id, String username) {
+    return new UserSummary(
+        id,
+        username,
+        username.substring(0, 1).toUpperCase() + username.substring(1),
+        AccountStatus.ACTIVE,
+        PresenceStatus.OFFLINE);
+  }
+
+  private void clickButton(java.awt.Container container, String text) {
+    javax.swing.JButton button = findButton(container, text);
     if (button == null) {
       throw new AssertionError("Button not found: " + text);
     }
@@ -139,5 +197,9 @@ class FriendRequestsSearchPanelTest {
       }
     }
     return null;
+  }
+
+  private void flushEdt() throws Exception {
+    javax.swing.SwingUtilities.invokeAndWait(() -> {});
   }
 }

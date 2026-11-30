@@ -9,12 +9,12 @@ import com.chat.user.view.RegistrationDialog;
 import com.chat.user.view.UserMainFrame;
 import com.formdev.flatlaf.FlatLightLaf;
 import java.awt.Dimension;
-import javax.swing.JFrame;
-import javax.swing.SwingUtilities;
-import javax.swing.WindowConstants;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.util.concurrent.TimeUnit;
+import javax.swing.JFrame;
+import javax.swing.SwingUtilities;
+import javax.swing.WindowConstants;
 
 public final class UserApplication {
   private UserApplication() {}
@@ -52,10 +52,11 @@ public final class UserApplication {
                   .whenComplete(
                       (response, error) -> {
                         socketClient.close();
-                        SwingUtilities.invokeLater(() -> {
-                          frame.dispose();
-                          System.exit(0);
-                        });
+                        SwingUtilities.invokeLater(
+                            () -> {
+                              frame.dispose();
+                              System.exit(0);
+                            });
                       });
             } else {
               frame.dispose();
@@ -77,7 +78,7 @@ public final class UserApplication {
             sessionState,
             () -> showWorkspace(frame, sessionState, socketClient),
             () -> showRegistrationDialog(frame, socketClient, loginPanel[0]),
-            () -> showRecoveryDialog(frame),
+            () -> showRecoveryDialog(frame, socketClient),
             socketClient);
     return loginPanel[0];
   }
@@ -85,7 +86,8 @@ public final class UserApplication {
   private static void showWorkspace(
       JFrame frame, UserSessionState sessionState, SocketClient socketClient) {
     frame.setContentPane(
-        new UserMainFrame(sessionState, () -> showLogin(frame, sessionState, socketClient)));
+        new UserMainFrame(
+            sessionState, () -> showLogin(frame, sessionState, socketClient), socketClient));
     frame.setTitle("Chat System - User Client");
     frame.revalidate();
     frame.repaint();
@@ -111,7 +113,7 @@ public final class UserApplication {
         .setVisible(true);
   }
 
-  private static void showRecoveryDialog(JFrame frame) {
-    new PasswordRecoveryDialog().createDialog(frame).setVisible(true);
+  private static void showRecoveryDialog(JFrame frame, SocketClient socketClient) {
+    new PasswordRecoveryDialog(socketClient).createDialog(frame).setVisible(true);
   }
 }

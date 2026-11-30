@@ -1,10 +1,25 @@
 package com.chat.user.view;
 
+import com.chat.common.dto.ResponseEnvelope;
+import com.chat.common.dto.common.PageRequest;
+import com.chat.common.dto.common.PageResult;
+import com.chat.common.dto.social.FriendInfo;
+import com.chat.common.dto.social.FriendListRequest;
+import com.chat.common.dto.social.FriendRequestTarget;
+import com.chat.common.dto.social.UserTarget;
+import com.chat.common.dto.user.UserSearchRequest;
+import com.chat.common.dto.user.UserSummary;
+import com.chat.common.enums.ActionType;
+import com.chat.common.enums.PresenceStatus;
 import com.chat.common.ui.ChatTheme;
-import com.chat.user.model.FriendEntry;
 import com.chat.user.controller.FriendsController;
+import com.chat.user.model.FriendEntry;
 import com.chat.user.model.UserProfile;
+import com.chat.user.network.SocketClient;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import java.awt.BorderLayout;
+import java.awt.Color;
+import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.GridLayout;
 import java.time.LocalDate;
@@ -14,15 +29,23 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.BiFunction;
 import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import javax.swing.BorderFactory;
+import javax.swing.Box;
+import javax.swing.BoxLayout;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
+import javax.swing.JTabbedPane;
 import javax.swing.JTextField;
+import javax.swing.SwingConstants;
+import javax.swing.SwingUtilities;
+import javax.swing.Timer;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 
@@ -32,55 +55,79 @@ public final class FriendsPanel extends JPanel {
     BLOCK
   }
 
-  private final List<FriendEntry> friends;
-  private final Set<String> blockedUsernames;
-  private final FriendsController controller = new FriendsController();
+  private static final int FRIENDS_PAGE_SIZE = 100;
+  private static final int SEARCH_PAGE_SIZE = 50;
+
+  private final SocketClient decoder;
+  private final BiFunction<ActionType, Object, CompletableFuture<ResponseEnvelope>> requestSender;
   private final BiPredicate<FriendEntry, RelationshipAction> confirmationHandler;
   private final Consumer<FriendEntry> openChatHandler;
   private final Consumer<FriendEntry> createGroupHandler;
+  private final FriendsController controller = new FriendsController();
+
+  private final List<FriendEntry> friends = new ArrayList<>();
+  private final List<UserSummary> userSearchResults = new ArrayList<>();
+  private final Set<Long> sentRequestUserIds = new HashSet<>();
+  private final Set<Long> onlineFriendIds = new HashSet<>();
+
+  private final JTabbedPane tabs = new JTabbedPane();
   private final JTextField searchField = ChatTheme.createTextField(24);
   private final JCheckBox onlineOnly = new JCheckBox("Show online only");
+  private final JButton refreshButton = ChatTheme.createSecondaryButton("Refresh");
+  private final JLabel friendsFeedbackLabel = new JLabel(" ", SwingConstants.LEFT);
   private final JPanel friendList = new JPanel();
+
+  private final JTextField userSearchField = ChatTheme.createTextField(24);
+  private final JButton userSearchButton = ChatTheme.createPrimaryButton("Search");
+  private final JLabel searchFeedbackLabel = new JLabel(" ", SwingConstants.LEFT);
+  private final JPanel userSearchList = new JPanel();
+
+  private final Timer filterRefreshTimer;
   private List<FriendEntry> visibleFriends = List.of();
+  private long friendsRequestSeq;
+  private long searchRequestSeq;
+  private boolean hasLoadedFriends;
+  private boolean hasSearchedUsers;
 
   public FriendsPanel(
-      List<FriendEntry> friends,
-      Set<String> blockedUsernames,
+      SocketClient socketClient,
       BiPredicate<FriendEntry, RelationshipAction> confirmationHandler,
-      Consumer<FriendEntry> openChatHandler) {
-    this(friends, blockedUsernames, confirmationHandler, openChatHandler, friend -> {});
+      Consumer<FriendEntry> openChatHandler,
+      Consumer<FriendEntry> createGroupHandler) {
+    this(
+        socketClient,
+        socketClient == null
+            ? (action, payload) ->
+                CompletableFuture.failedFuture(
+                    new IllegalStateException("Socket client is not configured"))
+            : socketClient::sendAsync,
+        confirmationHandler,
+        openChatHandler,
+        createGroupHandler);
   }
 
-  public FriendsPanel(
-      List<FriendEntry> friends,
-      Set<String> blockedUsernames,
+  FriendsPanel(
+      SocketClient socketClient,
+      BiFunction<ActionType, Object, CompletableFuture<ResponseEnvelope>> requestSender,
       BiPredicate<FriendEntry, RelationshipAction> confirmationHandler,
       Consumer<FriendEntry> openChatHandler,
       Consumer<FriendEntry> createGroupHandler) {
     super(new BorderLayout(ChatTheme.SPACE_MD, ChatTheme.SPACE_MD));
-    this.friends = new ArrayList<>(Objects.requireNonNull(friends, "friends"));
-    this.blockedUsernames =
-        Objects.requireNonNull(blockedUsernames, "blockedUsernames");
+    this.decoder = socketClient != null ? socketClient : new SocketClient();
+    this.requestSender = Objects.requireNonNull(requestSender, "requestSender");
     this.confirmationHandler =
         Objects.requireNonNull(confirmationHandler, "confirmationHandler");
     this.openChatHandler = Objects.requireNonNull(openChatHandler, "openChatHandler");
     this.createGroupHandler = Objects.requireNonNull(createGroupHandler, "createGroupHandler");
+    this.filterRefreshTimer = new Timer(250, event -> refreshFriends());
+    this.filterRefreshTimer.setRepeats(false);
     buildContent();
     renderFriends();
+    renderSearchResults();
   }
 
-  public static List<FriendEntry> createSampleFriends() {
-    return List.of(
-        new FriendEntry(
-            sampleProfile("mai.anh", "Lê Mai Anh", "maianh@example.test"), true),
-        new FriendEntry(
-            sampleProfile("minh.tran", "Trần Minh", "minh@example.test"), false),
-        new FriendEntry(
-            sampleProfile("lan.pham", "Phạm Lan", "lan@example.test"), true));
-  }
-
-  public static Set<String> createBlockedUsernames() {
-    return new HashSet<>();
+  JTabbedPane getTabs() {
+    return tabs;
   }
 
   JTextField getSearchField() {
@@ -91,88 +138,369 @@ public final class FriendsPanel extends JPanel {
     return onlineOnly;
   }
 
+  JButton getRefreshButton() {
+    return refreshButton;
+  }
+
+  JLabel getFriendsFeedbackLabel() {
+    return friendsFeedbackLabel;
+  }
+
   List<FriendEntry> getVisibleFriends() {
     return visibleFriends;
   }
 
+  JTextField getUserSearchField() {
+    return userSearchField;
+  }
+
+  JButton getUserSearchButton() {
+    return userSearchButton;
+  }
+
+  JLabel getSearchFeedbackLabel() {
+    return searchFeedbackLabel;
+  }
+
+  List<UserSummary> getUserSearchResults() {
+    return List.copyOf(userSearchResults);
+  }
+
+  public void refreshFriends() {
+    String raw = searchField.getText().trim();
+    String query = raw.isEmpty() ? null : raw;
+    long seq = ++friendsRequestSeq;
+    boolean onlyOnline = onlineOnly.isSelected();
+    showFriendsFeedback("Loading friends...", ChatTheme.TEXT_MUTED);
+    requestSender
+        .apply(
+            onlyOnline ? ActionType.LIST_ONLINE_FRIENDS : ActionType.LIST_FRIENDS,
+            new FriendListRequest(query, new PageRequest(0, FRIENDS_PAGE_SIZE)))
+        .whenComplete(
+            (response, error) ->
+                SwingUtilities.invokeLater(
+                    () -> handleFriendsListResponse(seq, onlyOnline, response, error)));
+  }
+
+  public void searchUsers() {
+    String query = userSearchField.getText().trim();
+    if (query.startsWith("@")) {
+      query = query.substring(1).trim();
+    }
+    if (query.isEmpty()) {
+      userSearchResults.clear();
+      hasSearchedUsers = false;
+      renderSearchResults();
+      showSearchFeedback("Enter a username or full name to search.", ChatTheme.DANGER);
+      return;
+    }
+
+    long seq = ++searchRequestSeq;
+    showSearchFeedback("Searching users...", ChatTheme.TEXT_MUTED);
+    requestSender
+        .apply(ActionType.SEARCH_USERS, new UserSearchRequest(query, new PageRequest(0, SEARCH_PAGE_SIZE)))
+        .whenComplete(
+            (response, error) ->
+                SwingUtilities.invokeLater(
+                    () -> handleSearchUsersResponse(seq, response, error)));
+  }
+
+  public void updatePresence(long userId, boolean online) {
+    if (online) {
+      onlineFriendIds.add(userId);
+    } else {
+      onlineFriendIds.remove(userId);
+    }
+    for (int index = 0; index < friends.size(); index++) {
+      FriendEntry current = friends.get(index);
+      if (current.userId() == userId && current.online() != online) {
+        friends.set(index, current.withOnline(online));
+      }
+    }
+    renderFriends();
+
+    PresenceStatus nextStatus = online ? PresenceStatus.ONLINE : PresenceStatus.OFFLINE;
+    boolean searchUpdated = false;
+    for (int index = 0; index < userSearchResults.size(); index++) {
+      UserSummary current = userSearchResults.get(index);
+      if (current.userId() == userId && current.presence() != nextStatus) {
+        userSearchResults.set(
+            index,
+            new UserSummary(
+                current.userId(),
+                current.username(),
+                current.fullName(),
+                current.accountStatus(),
+                nextStatus));
+        searchUpdated = true;
+      }
+    }
+    if (searchUpdated) {
+      renderSearchResults();
+    }
+  }
+
+  private void handleFriendsListResponse(
+      long seq, boolean onlineOnlyQuery, ResponseEnvelope response, Throwable error) {
+    if (seq != friendsRequestSeq) {
+      return;
+    }
+    if (error != null) {
+      showFriendsFeedback("Could not load friends from the server.", ChatTheme.DANGER);
+      return;
+    }
+    if (response == null || !response.success() || response.data() == null) {
+      showFriendsFeedback(
+          response != null && response.message() != null
+              ? response.message()
+              : "Could not load friends from the server.",
+          ChatTheme.DANGER);
+      return;
+    }
+    try {
+      PageResult<FriendInfo> page = decoder.decodePage(response.data(), FriendInfo.class);
+      onlineFriendIds.clear();
+      if (!onlineOnlyQuery) {
+        friends.clear();
+      }
+      if (page != null) {
+        for (FriendInfo info : page.items()) {
+          FriendEntry entry = toFriendEntry(info);
+          int existingIndex = indexOfFriend(entry.userId());
+          if (existingIndex >= 0) {
+            friends.set(existingIndex, entry);
+          } else {
+            friends.add(entry);
+          }
+          if (entry.online()) {
+            onlineFriendIds.add(entry.userId());
+          } else {
+            onlineFriendIds.remove(entry.userId());
+          }
+        }
+      }
+      hasLoadedFriends = true;
+      renderFriends();
+      renderSearchResults();
+      showFriendsFeedback("Loaded " + friends.size() + " friend(s).", ChatTheme.TEXT_MUTED);
+    } catch (JsonProcessingException exception) {
+      showFriendsFeedback("The server returned an invalid friends list.", ChatTheme.DANGER);
+    }
+  }
+
+  private void handleSearchUsersResponse(long seq, ResponseEnvelope response, Throwable error) {
+    if (seq != searchRequestSeq) {
+      return;
+    }
+    if (error != null) {
+      showSearchFeedback("Could not search users on the server.", ChatTheme.DANGER);
+      return;
+    }
+    if (response == null || !response.success() || response.data() == null) {
+      showSearchFeedback(
+          response != null && response.message() != null
+              ? response.message()
+              : "Could not search users on the server.",
+          ChatTheme.DANGER);
+      return;
+    }
+    try {
+      PageResult<UserSummary> page = decoder.decodePage(response.data(), UserSummary.class);
+      userSearchResults.clear();
+      if (page != null) {
+        userSearchResults.addAll(page.items());
+      }
+      hasSearchedUsers = true;
+      renderSearchResults();
+      showSearchFeedback("Found " + userSearchResults.size() + " user(s).", ChatTheme.TEXT_MUTED);
+    } catch (JsonProcessingException exception) {
+      showSearchFeedback("The server returned an invalid search response.", ChatTheme.DANGER);
+    }
+  }
+
   private void buildContent() {
     setBackground(ChatTheme.CANVAS_BG);
-    setBorder(BorderFactory.createEmptyBorder(
-        ChatTheme.SPACE_MD, ChatTheme.SPACE_MD, ChatTheme.SPACE_MD, ChatTheme.SPACE_MD));
+    setBorder(
+        BorderFactory.createEmptyBorder(
+            ChatTheme.SPACE_MD, ChatTheme.SPACE_MD, ChatTheme.SPACE_MD, ChatTheme.SPACE_MD));
+
+    tabs.setFont(ChatTheme.FONT_BODY_BOLD);
+    tabs.addTab("My Friends", buildFriendsTab());
+    tabs.addTab("Find & Add Friends", buildFindFriendsTab());
+    add(tabs, BorderLayout.CENTER);
+  }
+
+  private JPanel buildFriendsTab() {
+    JPanel panel = new JPanel(new BorderLayout(ChatTheme.SPACE_MD, ChatTheme.SPACE_MD));
+    panel.setBackground(ChatTheme.CANVAS_BG);
+    panel.setBorder(BorderFactory.createEmptyBorder(ChatTheme.SPACE_MD, 0, 0, 0));
 
     JLabel title = new JLabel("Friends");
     title.setFont(ChatTheme.FONT_TITLE);
     title.setForeground(ChatTheme.TEXT_PRIMARY);
-    JLabel subtitle = new JLabel("Find friends, check their status, and start a conversation.");
+    JLabel subtitle =
+        new JLabel("Filter friends by name, check online/offline status, and manage relationships.");
     subtitle.setFont(ChatTheme.FONT_BODY);
     subtitle.setForeground(ChatTheme.TEXT_MUTED);
-    JPanel heading = new JPanel(new GridLayout(0, 1, 0, ChatTheme.SPACE_XS));
-    heading.setOpaque(false);
-    heading.add(title);
-    heading.add(subtitle);
+    JPanel headingText = new JPanel(new GridLayout(0, 1, 0, ChatTheme.SPACE_XS));
+    headingText.setOpaque(false);
+    headingText.add(title);
+    headingText.add(subtitle);
 
-    searchField.putClientProperty("JTextField.placeholderText", "Search by name");
+    refreshButton.addActionListener(event -> refreshFriends());
+    JPanel heading = new JPanel(new BorderLayout(ChatTheme.SPACE_MD, 0));
+    heading.setOpaque(false);
+    heading.add(headingText, BorderLayout.CENTER);
+    heading.add(refreshButton, BorderLayout.EAST);
+
+    searchField.putClientProperty("JTextField.placeholderText", "Search by name or username");
+    searchField.addActionListener(event -> refreshFriends());
     onlineOnly.setFont(ChatTheme.FONT_BODY);
     onlineOnly.setForeground(ChatTheme.TEXT_SECONDARY);
     onlineOnly.setOpaque(false);
+    friendsFeedbackLabel.setFont(ChatTheme.FONT_SMALL);
+    friendsFeedbackLabel.setForeground(ChatTheme.TEXT_MUTED);
+
     JPanel filters = new JPanel(new FlowLayout(FlowLayout.LEFT, ChatTheme.SPACE_SM, 0));
     filters.setOpaque(false);
     filters.add(searchField);
     filters.add(onlineOnly);
 
+    JPanel filterBar = new JPanel(new BorderLayout(0, ChatTheme.SPACE_XS));
+    filterBar.setOpaque(false);
+    filterBar.add(filters, BorderLayout.NORTH);
+    filterBar.add(friendsFeedbackLabel, BorderLayout.SOUTH);
+
     JPanel top = new JPanel(new BorderLayout(ChatTheme.SPACE_MD, ChatTheme.SPACE_MD));
     top.setOpaque(false);
     top.add(heading, BorderLayout.NORTH);
-    top.add(filters, BorderLayout.SOUTH);
+    top.add(filterBar, BorderLayout.SOUTH);
 
-    friendList.setLayout(new javax.swing.BoxLayout(friendList, javax.swing.BoxLayout.Y_AXIS));
+    friendList.setLayout(new BoxLayout(friendList, BoxLayout.Y_AXIS));
     friendList.setBackground(ChatTheme.CANVAS_BG);
     JScrollPane scrollPane = new JScrollPane(friendList);
     scrollPane.setBorder(BorderFactory.createEmptyBorder());
     scrollPane.getViewport().setBackground(ChatTheme.CANVAS_BG);
-    add(top, BorderLayout.NORTH);
-    add(scrollPane, BorderLayout.CENTER);
 
-    searchField.getDocument().addDocumentListener(new DocumentListener() {
-      @Override
-      public void insertUpdate(DocumentEvent event) {
-        renderFriends();
-      }
+    panel.add(top, BorderLayout.NORTH);
+    panel.add(scrollPane, BorderLayout.CENTER);
 
-      @Override
-      public void removeUpdate(DocumentEvent event) {
-        renderFriends();
-      }
+    searchField
+        .getDocument()
+        .addDocumentListener(
+            new DocumentListener() {
+              @Override
+              public void insertUpdate(DocumentEvent event) {
+                onFriendFilterChanged();
+              }
 
-      @Override
-      public void changedUpdate(DocumentEvent event) {
-        renderFriends();
-      }
-    });
-    onlineOnly.addActionListener(event -> renderFriends());
+              @Override
+              public void removeUpdate(DocumentEvent event) {
+                onFriendFilterChanged();
+              }
+
+              @Override
+              public void changedUpdate(DocumentEvent event) {
+                onFriendFilterChanged();
+              }
+            });
+    onlineOnly.addActionListener(event -> refreshFriends());
+    return panel;
+  }
+
+  private JPanel buildFindFriendsTab() {
+    JPanel panel = new JPanel(new BorderLayout(ChatTheme.SPACE_MD, ChatTheme.SPACE_MD));
+    panel.setBackground(ChatTheme.CANVAS_BG);
+    panel.setBorder(BorderFactory.createEmptyBorder(ChatTheme.SPACE_MD, 0, 0, 0));
+
+    JLabel title = new JLabel("Find & Add Friends");
+    title.setFont(ChatTheme.FONT_TITLE);
+    title.setForeground(ChatTheme.TEXT_PRIMARY);
+    JLabel subtitle =
+        new JLabel("Search users by username or full name and send a friend request.");
+    subtitle.setFont(ChatTheme.FONT_BODY);
+    subtitle.setForeground(ChatTheme.TEXT_MUTED);
+    JPanel headingText = new JPanel(new GridLayout(0, 1, 0, ChatTheme.SPACE_XS));
+    headingText.setOpaque(false);
+    headingText.add(title);
+    headingText.add(subtitle);
+
+    userSearchField.putClientProperty("JTextField.placeholderText", "Username or full name");
+    userSearchField.addActionListener(event -> searchUsers());
+    userSearchButton.addActionListener(event -> searchUsers());
+    searchFeedbackLabel.setFont(ChatTheme.FONT_SMALL);
+    searchFeedbackLabel.setForeground(ChatTheme.TEXT_MUTED);
+
+    JPanel searchControls = new JPanel(new FlowLayout(FlowLayout.LEFT, ChatTheme.SPACE_SM, 0));
+    searchControls.setOpaque(false);
+    searchControls.add(userSearchField);
+    searchControls.add(userSearchButton);
+
+    JPanel searchBar = new JPanel(new BorderLayout(0, ChatTheme.SPACE_XS));
+    searchBar.setOpaque(false);
+    searchBar.add(searchControls, BorderLayout.NORTH);
+    searchBar.add(searchFeedbackLabel, BorderLayout.SOUTH);
+
+    JPanel top = new JPanel(new BorderLayout(ChatTheme.SPACE_MD, ChatTheme.SPACE_MD));
+    top.setOpaque(false);
+    top.add(headingText, BorderLayout.NORTH);
+    top.add(searchBar, BorderLayout.SOUTH);
+
+    userSearchList.setLayout(new BoxLayout(userSearchList, BoxLayout.Y_AXIS));
+    userSearchList.setBackground(ChatTheme.CANVAS_BG);
+    JScrollPane scrollPane = new JScrollPane(userSearchList);
+    scrollPane.setBorder(BorderFactory.createEmptyBorder());
+    scrollPane.getViewport().setBackground(ChatTheme.CANVAS_BG);
+
+    panel.add(top, BorderLayout.NORTH);
+    panel.add(scrollPane, BorderLayout.CENTER);
+    return panel;
+  }
+
+  private void onFriendFilterChanged() {
+    renderFriends();
+    if (isShowing()) {
+      filterRefreshTimer.restart();
+    }
   }
 
   private void renderFriends() {
     String filter = searchField.getText().trim().toLowerCase(Locale.ROOT);
     boolean onlyOnline = onlineOnly.isSelected();
-    visibleFriends = controller.filterFriends(friends, blockedUsernames, filter, onlyOnline);
+    visibleFriends =
+        controller.filterFriends(friends, Set.of(), filter, false).stream()
+            .filter(friend -> !onlyOnline || onlineFriendIds.contains(friend.userId()))
+            .toList();
 
     friendList.removeAll();
     if (visibleFriends.isEmpty()) {
-      JLabel empty = new JLabel("No matching friends found.");
-      empty.setFont(ChatTheme.FONT_BODY);
-      empty.setForeground(ChatTheme.TEXT_MUTED);
-      empty.setBorder(BorderFactory.createEmptyBorder(ChatTheme.SPACE_LG, ChatTheme.SPACE_MD,
-          ChatTheme.SPACE_LG, ChatTheme.SPACE_MD));
-      friendList.add(empty);
+      String message =
+          hasLoadedFriends ? "No matching friends found." : "No friends loaded yet.";
+      friendList.add(emptyLabel(message));
     } else {
       for (FriendEntry friend : visibleFriends) {
         friendList.add(createFriendRow(friend));
-        friendList.add(javax.swing.Box.createVerticalStrut(ChatTheme.SPACE_SM));
+        friendList.add(Box.createVerticalStrut(ChatTheme.SPACE_SM));
       }
     }
     friendList.revalidate();
     friendList.repaint();
+  }
+
+  private void renderSearchResults() {
+    userSearchList.removeAll();
+    if (!hasSearchedUsers) {
+      userSearchList.add(emptyLabel("Enter a username or full name and click Search."));
+    } else if (userSearchResults.isEmpty()) {
+      userSearchList.add(emptyLabel("No matching users found."));
+    } else {
+      for (UserSummary user : userSearchResults) {
+        userSearchList.add(createSearchRow(user));
+        userSearchList.add(Box.createVerticalStrut(ChatTheme.SPACE_SM));
+      }
+    }
+    userSearchList.revalidate();
+    userSearchList.repaint();
   }
 
   private JPanel createFriendRow(FriendEntry friend) {
@@ -183,8 +511,9 @@ public final class FriendsPanel extends JPanel {
     JLabel name = new JLabel(friend.fullName());
     name.setFont(ChatTheme.FONT_BODY_BOLD);
     name.setForeground(ChatTheme.TEXT_PRIMARY);
-    JLabel handle = new JLabel(
-        "@" + friend.username() + "  •  " + (friend.online() ? "Online" : "Offline"));
+    JLabel handle =
+        new JLabel(
+            "@" + friend.username() + "  •  " + (friend.online() ? "Online" : "Offline"));
     handle.setFont(ChatTheme.FONT_SMALL);
     handle.setForeground(friend.online() ? ChatTheme.SUCCESS : ChatTheme.TEXT_SECONDARY);
     identity.add(name);
@@ -211,6 +540,45 @@ public final class FriendsPanel extends JPanel {
     actions.add(blockButton);
     row.add(identity, BorderLayout.CENTER);
     row.add(actions, BorderLayout.EAST);
+    Dimension preferred = row.getPreferredSize();
+    row.setMaximumSize(new Dimension(Integer.MAX_VALUE, preferred.height));
+    return row;
+  }
+
+  private JPanel createSearchRow(UserSummary user) {
+    JPanel row = ChatTheme.createCardPanel();
+    row.setLayout(new BorderLayout(ChatTheme.SPACE_MD, ChatTheme.SPACE_MD));
+    JPanel identity = new JPanel(new GridLayout(0, 1, 0, ChatTheme.SPACE_XS));
+    identity.setOpaque(false);
+    JLabel name = new JLabel(user.fullName());
+    name.setFont(ChatTheme.FONT_BODY_BOLD);
+    name.setForeground(ChatTheme.TEXT_PRIMARY);
+    boolean isOnline = user.presence() == PresenceStatus.ONLINE;
+    JLabel handle =
+        new JLabel("@" + user.username() + "  •  " + (isOnline ? "Online" : "Offline"));
+    handle.setFont(ChatTheme.FONT_SMALL);
+    handle.setForeground(isOnline ? ChatTheme.SUCCESS : ChatTheme.TEXT_SECONDARY);
+    identity.add(name);
+    identity.add(handle);
+
+    JButton addFriendButton = ChatTheme.createPrimaryButton("Add Friend");
+    if (isFriend(user.userId())) {
+      addFriendButton.setText("Friends");
+      addFriendButton.setEnabled(false);
+    } else if (sentRequestUserIds.contains(user.userId())) {
+      addFriendButton.setText("Request Sent");
+      addFriendButton.setEnabled(false);
+    } else {
+      addFriendButton.addActionListener(event -> sendFriendRequest(user));
+    }
+
+    JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, ChatTheme.SPACE_XS, 0));
+    actions.setOpaque(false);
+    actions.add(addFriendButton);
+    row.add(identity, BorderLayout.CENTER);
+    row.add(actions, BorderLayout.EAST);
+    Dimension preferred = row.getPreferredSize();
+    row.setMaximumSize(new Dimension(Integer.MAX_VALUE, preferred.height));
     return row;
   }
 
@@ -218,19 +586,124 @@ public final class FriendsPanel extends JPanel {
     if (!confirmationHandler.test(friend, action)) {
       return;
     }
-    friends.remove(friend);
+    ActionType actionType =
+        action == RelationshipAction.BLOCK ? ActionType.BLOCK_USER : ActionType.REMOVE_FRIEND;
+    String pendingMessage =
+        action == RelationshipAction.BLOCK
+            ? "Blocking @" + friend.username() + "..."
+            : "Removing @" + friend.username() + "...";
+    showFriendsFeedback(pendingMessage, ChatTheme.TEXT_MUTED);
+    requestSender
+        .apply(actionType, new UserTarget(friend.userId()))
+        .whenComplete(
+            (response, error) ->
+                SwingUtilities.invokeLater(
+                    () -> handleRelationshipResponse(friend, action, response, error)));
+  }
+
+  private void handleRelationshipResponse(
+      FriendEntry friend,
+      RelationshipAction action,
+      ResponseEnvelope response,
+      Throwable error) {
+    if (error != null) {
+      showFriendsFeedback("Could not complete the request.", ChatTheme.DANGER);
+      return;
+    }
+    if (response == null || !response.success()) {
+      showFriendsFeedback(
+          response != null && response.message() != null
+              ? response.message()
+              : "Could not complete the request.",
+          ChatTheme.DANGER);
+      return;
+    }
+    friends.removeIf(entry -> entry.userId() == friend.userId());
+    onlineFriendIds.remove(friend.userId());
+    sentRequestUserIds.remove(friend.userId());
     if (action == RelationshipAction.BLOCK) {
-      blockedUsernames.add(friend.username());
+      userSearchResults.removeIf(user -> user.userId() == friend.userId());
+      showFriendsFeedback("Blocked @" + friend.username() + ".", ChatTheme.SUCCESS);
+    } else {
+      showFriendsFeedback(
+          "Removed @" + friend.username() + " from your friends list.", ChatTheme.SUCCESS);
     }
     renderFriends();
+    renderSearchResults();
   }
 
-  private boolean isBlocked(String username) {
-    return blockedUsernames.stream().anyMatch(blocked -> blocked.equalsIgnoreCase(username));
+  private void sendFriendRequest(UserSummary target) {
+    showSearchFeedback("Sending friend request to @" + target.username() + "...", ChatTheme.TEXT_MUTED);
+    requestSender
+        .apply(ActionType.SEND_FRIEND_REQUEST, new FriendRequestTarget(target.userId()))
+        .whenComplete(
+            (response, error) ->
+                SwingUtilities.invokeLater(
+                    () -> handleSendFriendRequestResponse(target, response, error)));
   }
 
-  private static UserProfile sampleProfile(String username, String fullName, String email) {
-    return new UserProfile(
-        username, fullName, email, "Sample address", LocalDate.of(2000, 1, 1), "Not specified");
+  private void handleSendFriendRequestResponse(
+      UserSummary target, ResponseEnvelope response, Throwable error) {
+    if (error != null) {
+      showSearchFeedback("Could not send friend request.", ChatTheme.DANGER);
+      return;
+    }
+    if (response == null || !response.success()) {
+      showSearchFeedback(
+          response != null && response.message() != null
+              ? response.message()
+              : "Could not send friend request.",
+          ChatTheme.DANGER);
+      return;
+    }
+    sentRequestUserIds.add(target.userId());
+    renderSearchResults();
+    showSearchFeedback("Friend request sent to @" + target.username() + ".", ChatTheme.SUCCESS);
+  }
+
+  private boolean isFriend(long userId) {
+    return friends.stream().anyMatch(friend -> friend.userId() == userId);
+  }
+
+  private int indexOfFriend(long userId) {
+    for (int index = 0; index < friends.size(); index++) {
+      if (friends.get(index).userId() == userId) {
+        return index;
+      }
+    }
+    return -1;
+  }
+
+  private static FriendEntry toFriendEntry(FriendInfo info) {
+    UserSummary user = info.user();
+    UserProfile profile =
+        new UserProfile(
+            user.username(),
+            user.fullName(),
+            user.username() + "@example.test",
+            "Not available",
+            LocalDate.of(2000, 1, 1),
+            "Not specified");
+    return new FriendEntry(profile, user.presence() == PresenceStatus.ONLINE, user.userId());
+  }
+
+  private static JLabel emptyLabel(String text) {
+    JLabel empty = new JLabel(text);
+    empty.setFont(ChatTheme.FONT_BODY);
+    empty.setForeground(ChatTheme.TEXT_MUTED);
+    empty.setBorder(
+        BorderFactory.createEmptyBorder(
+            ChatTheme.SPACE_LG, ChatTheme.SPACE_MD, ChatTheme.SPACE_LG, ChatTheme.SPACE_MD));
+    return empty;
+  }
+
+  private void showFriendsFeedback(String message, Color color) {
+    friendsFeedbackLabel.setText(message);
+    friendsFeedbackLabel.setForeground(color);
+  }
+
+  private void showSearchFeedback(String message, Color color) {
+    searchFeedbackLabel.setText(message);
+    searchFeedbackLabel.setForeground(color);
   }
 }

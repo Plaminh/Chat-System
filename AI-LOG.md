@@ -1360,7 +1360,7 @@ Kept: `common`, repositories, schema, client `SocketClient` classes, and the exi
 
 Rejected: Commit and push; the issue owner must review and commit with their own Git account.
 
-By hand: `mvn clean verify` passed with the Docker database running: 182 tests, none skipped, including all 31 repository tests. The six-client test was confirmed to time out with the old pool. `server.jar` started and answered PING with PONG, malformed JSON with INVALID_JSON, an unknown action with UNKNOWN_ACTION, ADMIN_LIST_USERS before login with UNAUTHENTICATED, and REGISTER with UNSUPPORTED_OPERATION.
+By hand: `mvn clean verify` passed with the Docker database running: 182 tests, none skipped, including all 31 repository tests. The six-client test was confirmed to time out with the old pool. `server.jar` started and answered PING with PONG, malformed JSON with INVALID_JSON, an unknown action with UNKNOWN_ACTION, ADMIN_LIST_USERS before login with UNAUTHENTICATED, and REGISTER with UNSUPPORTED_OPERATION. Not committed; the issue owner must review and commit with their own Git account.
 
 ## 2026-11-24 — Specify Phase for Issue #8: [A2] Admin Login History
 
@@ -1835,3 +1835,103 @@ Kept: The schema, which already has `users.role`; `common`, so `AdminUserFilter`
 Rejected: A `role` field in `AdminUserFilter` (a protocol change); filtering only in the statistics queries while still writing admin `app_open` rows; commit and push.
 
 By hand: The reasons from the assignment: it separates an administrator subsystem from a user subsystem; "Đăng ký tài khoản" exists only for users; and admin item 8 lists "mở ứng dụng" together with chatting, so the app is the user chat app. Other databases built from the old seed still hold the admin `app_open` row until they are reseeded or cleaned with the same `DELETE`. Root `mvn -o clean verify` passed with PostgreSQL running (common 67, admin-client 32 with 1 skipped, user-client 64, server 102 with none skipped). A live `server.jar` on the Docker database passed 18/18 protocol checks against direct SQL: `admin_dev` signs in with a `login_history` row and no `app_open`, and every admin session is closed after LOGOUT; `ADMIN_LIST_USERS` for 2026 returns the same 30 USER accounts as SQL and no ADMIN account; a single day is inclusive; a reversed range returns `VALIDATION_FAILED`; `ADMIN_GET_MONTHLY_REGISTRATIONS` and `ADMIN_GET_MONTHLY_ACTIVE_USERS` return 12 months that match SQL in Vietnam time, and each month of A6 equals the A5 total for that month; two `alice_sample` sign-ins add two `app_open` rows while A9 still counts her once that month. Those two sign-ins remain in the local database. Final review remains with the developers.
+
+## 2026-11-28 - Merge dev into feature/user-client-v2
+
+Tool: Copilot SDK in VS Code.
+
+Asked for: Resolve the in-progress merge of `origin/dev` into `feature/user-client-v2`.
+
+Changed: Combined duplicate-key error handling while preserving REGISTER's specific message, kept the session registry compatible with `long` user IDs, and updated the remaining registry test that still used `UUID`. Preserved the other staged changes from the merge.
+
+By hand: `mvn -pl server -am -Dtest=ActionDispatcherTest,OnlineSessionRegistryTest,TcpSocketServerIntegrationTest -Dsurefire.failIfNoSpecifiedTests=false test` passed all 17 targeted tests. Merge completed locally; not pushed.
+
+## 2026-11-28 - Implement U2 profile updates
+
+Tool: Copilot SDK in VS Code.
+
+Asked for: Implement U2 account-profile loading and updates using the existing actions and DTOs, plus a Vietnamese guide for running and manually testing the application.
+
+Changed: Added `GET_PROFILE` and `UPDATE_PROFILE` server handlers using the existing JDBC-backed `UserRepository`; enforce USER authorization, validate profile input, return `ALREADY_EXISTS` for another account's email, and read the updated profile back from PostgreSQL. Connected the user client's Profile screen to `SocketClient` for loading and saving real profile data, with server errors shown in the UI and no sample-data fallback. Added handler and client tests, PostgreSQL integration tests for persistence and duplicate email, and `huongdan.md` with startup and manual test steps. Also corrected server session handling to use the database's `long` user ID, matching the existing session API.
+
+Kept: `common`, database schema, module boundaries, and protocol DTOs/actions. At the developer's request, committed and pushed the U2 implementation as `0e8f7db` to `feature/user-client-v2` using the configured developer Git identity; `huongdan.md` was excluded. No screenshot or merge to `dev`.
+
+By hand: `mvn clean verify` completed successfully; PostgreSQL-dependent repository integration tests were skipped when the local database was unavailable. Focused Spotless checks passed for the new/changed U2 tests and profile panel files. The app still needs manual runtime testing with PostgreSQL available.
+
+## 2026-11-28 - Implement U3 password recovery
+
+Tool: Copilot SDK in VS Code.
+
+Asked for: Implement the email-only `REQUEST_PASSWORD_RESET` flow, preserve the deprecated `RESET_PASSWORD` action as unused, connect `PasswordRecoveryDialog` to the server, and add a Vietnamese U3 test guide.
+
+Changed: Added a server handler that validates the email, generates a secure random password, stores only its BCrypt hash, and sends the plaintext temporary password through an SMTP sender inside one transaction. Unknown emails return the same empty success response; SMTP failures throw so the transaction rolls back. SMTP configuration is read from the ignored local `server.properties`; no credentials were created or committed. Connected the client dialog through `SocketClient`, added focused handler/UI and PostgreSQL rollback tests, clarified the action matrix, and appended the U3 guide to `huongdan.md`.
+
+Kept: `common`, database schema, action/DTO definitions, and the four-module architecture. At the developer's request, committed and pushed U3 as `eec5b77` to `feature/user-client-v2`; `huongdan.md` and `server.properties` were excluded. No screenshot or merge to `dev`.
+
+By hand: `mvn clean verify` passed (169 tests passed, 36 PostgreSQL-dependent tests skipped, including the U2/U3 persistence tests). Focused Spotless checks passed for U3 Java files. Manual SMTP delivery and database rollback still need verification with a reachable PostgreSQL instance and valid local SMTP settings.
+
+## 2026-11-28 - Implement U4 password change
+
+Tool: Copilot SDK in VS Code.
+
+Asked for: Implement authenticated password changes with the existing `CHANGE_PASSWORD` action and `PasswordChangeRequest`, connect `ChangePasswordDialog` to the server, and add a Vietnamese U4 test guide.
+
+Changed: Added a server handler that verifies the authenticated user's current BCrypt password, validates the new password, and persists its BCrypt hash through `UserRepository`. Connected the profile dialog to `SocketClient`, added focused handler/UI tests and PostgreSQL persistence tests, and appended U4 startup and manual test instructions to `huongdan.md`.
+
+Kept: `common`, database schema, action/DTO definitions, and the four-module architecture. U4 was committed and pushed as `2518c71` to `feature/user-client-v2`; `huongdan.md` remains untracked and excluded from commits. No screenshot or merge to `dev`.
+
+By hand: `mvn clean verify` passed (215 tests run, 38 PostgreSQL-dependent tests skipped, including both U4 persistence tests). Manual testing with PostgreSQL and login using the new/old passwords remains to be done.
+
+## 2026-11-29 — Implement Friends List and Social Actions for Issue U6
+
+Tool: Antigravity (Gemini 4 Hydrogen).
+
+Asked for: Implement Issue U6 (Friends List: display and filter friends by name with live online/offline status, search users by name and send friend requests, unfriend, block user and cancel pending requests/friendship) on `feature/user-client-v2`, without modifying `common`, `admin-client`, or the DB schema, and add a Vietnamese U6 test guide to `huongdan.md`.
+
+Kept: Existing four Maven modules, `common` DTOs/enums/contracts, PostgreSQL schema and existing Spring JDBC repositories (`FriendshipRepository`, `FriendRequestRepository`, `UserBlockRepository`, `UserRepository`), `SessionLifecycle` `PRESENCE_CHANGED` broadcasting, and unrelated U1-U5/Admin files.
+
+Changed:
+- Added server handlers in `server/src/main/java/com/chat/server/handler/impl/`: `ListFriendsHandler` (`LIST_FRIENDS`), `SearchUsersHandler` (`SEARCH_USERS`), `SendFriendRequestHandler` (`SEND_FRIEND_REQUEST`, pushing `FRIEND_REQUEST_CHANGED` to online receiver and returning `BLOCKED_RELATIONSHIP`/`ALREADY_EXISTS` per contract), `RemoveFriendHandler` (`REMOVE_FRIEND`), `BlockUserHandler` (`BLOCK_USER` with `@Transactional` calling `UserBlockRepository.block`, `FriendshipRepository.delete`, and `FriendRequestRepository.cancelPendingBetween`), and `SocialSummarySupport`.
+- Updated `SocketClient` (`user-client`) with `decodePage` and `volatile` `eventListener`; added `userId`/`withOnline` to `FriendEntry`; updated `FriendsController.filterFriends` to match both `fullName` and `username`.
+- Replaced sample friend data in `FriendsPanel` and `UserMainFrame` with real `SocketClient` calls (`LIST_FRIENDS`, `SEARCH_USERS`, `SEND_FRIEND_REQUEST`, `REMOVE_FRIEND`, `BLOCK_USER`), added the "Find & Add Friends" tab in `FriendsPanel`, and wired `UserMainFrame` event listener for live `PRESENCE_CHANGED` and `FRIEND_REQUEST_CHANGED` updates.
+- Added `FriendsActionHandlerTest`, `FriendsHandlerIntegrationTest`, and updated `FriendsPanelTest`.
+- Added the U6 manual testing guide to untracked `huongdan.md`.
+
+Verification: Focused unit tests (`FriendsPanelTest`, `UserMainFrameTest`, `FriendsActionHandlerTest`) and `mvn clean verify` (see final report for exact counts and skipped PostgreSQL integration tests).
+
+By hand: Developer must start PostgreSQL (`docker compose up -d`), run `mvn clean verify` with live DB so `FriendsHandlerIntegrationTest` executes without skipping, perform manual two-client testing per `huongdan.md`, take screenshots, commit with their own Git account, and merge to `dev` when ready.
+
+## 2026-11-29 — Implement Friend Request Management for U7
+
+Tool: AI assistant (Copilot SDK in VS Code).
+
+Asked for: Complete U7 on top of the committed U6 social features, without changing `common` DTOs/actions or the database schema.
+
+Changed:
+- Added `LIST_FRIEND_REQUESTS`, `RESPOND_FRIEND_REQUEST`, and `CANCEL_FRIEND_REQUEST` handlers using the existing Spring JDBC repositories and action-matrix error codes.
+- Accepting a pending request now resolves it and inserts the friendship transactionally; a repeated decision returns `CONFLICT`. Decisions/cancellations publish `FRIEND_REQUEST_CHANGED` after commit to the other participant.
+- Connected the Friend Requests tab to `SocketClient` for incoming/outgoing pending requests, name filtering, accept/decline, cancellation, and refreshes on server events. Accepting refreshes the current user's friend list.
+- Added handler/UI tests and PostgreSQL integration coverage for persisted decisions, duplicate acceptance, cancellation, and change events.
+
+Verification: Targeted U7 handler and client tests passed. PostgreSQL integration tests require the local database and were not yet run against a live database.
+
+By hand: Run the U6-U9 combined manual test guide after the remaining social features are implemented. PostgreSQL-backed verification is still needed where the integration suite reports skips.
+
+## 2026-11-30 — Merge U2–U9 user features into dev (feature/user-client-v2)
+
+Tool: Claude Code (Claude Opus 5.5).
+
+Asked for: Merge Tiến's `feature/user-client-v2` (U2 profile update, U3 password recovery, U4 password change, U6 friends list, U7 friend requests, U8 online friends, U9 user search) into `dev`, keep every AI-LOG entry, and resolve the conflicts as proposed.
+
+Changed:
+- `SocketClient.java`: kept both sides — `sendAsyncConnecting()` from `dev` (used by login and registration) and `decodeData()` / `decodePage()` from the branch (used by the friends, profile and main-frame screens).
+- `UserApplication.java`: kept `createLoginPanel` and `showRegistrationDialog(frame, socketClient, loginPanel)` from `dev`, so the new username is still filled in after registration; took `showRecoveryDialog(frame, socketClient)` and `PasswordRecoveryDialog(socketClient)` from the branch; `showLogin` reuses `createLoginPanel`; removed the duplicated imports.
+- `LoginHandler.java`: kept the `dev` version (close the previous login on a second LOGIN and undo authentication when recording the login fails, issue #4).
+- `SessionLifecycle.java`: took the branch's single-line condition; the two sides differed only in line wrapping.
+- `AI-LOG.md`: kept every `dev` entry in its oldest-first order and appended the six branch-only entries (merge of 2026-11-28, U2, U3, U4, U6, U7) by date; the other branch entries already exist in `dev` in the unified format, and the one sentence missing from `dev` ("Not committed; …" in the 2026-11-24 server CORE entry) was restored.
+
+Kept: All other branch changes, which merged automatically, including the new server handlers for profile, password, friends, friend requests, blocking, online friends and user search.
+
+Rejected: Rewriting the branch commits; pushing before the developer reviews the merge.
+
+By hand: The branch's earlier merge of `dev` (`180586c`) used an outdated local `dev`, so 39 `dev` commits were missing and five files conflicted. Root `mvn -B verify` passed without PostgreSQL running (common 67, admin-client 32 with 1 skipped, user-client 69, server 146 with 48 skipped). `mvn spotless:check` reports formatting violations that already exist on `dev`. The branch has no AI-LOG entry for U8 and U9 (`fc6230f`). The merged screens were not driven by hand; final review remains with the developers.
