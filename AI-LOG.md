@@ -1835,3 +1835,30 @@ Kept: The schema, which already has `users.role`; `common`, so `AdminUserFilter`
 Rejected: A `role` field in `AdminUserFilter` (a protocol change); filtering only in the statistics queries while still writing admin `app_open` rows; commit and push.
 
 By hand: The reasons from the assignment: it separates an administrator subsystem from a user subsystem; "Đăng ký tài khoản" exists only for users; and admin item 8 lists "mở ứng dụng" together with chatting, so the app is the user chat app. Other databases built from the old seed still hold the admin `app_open` row until they are reseeded or cleaned with the same `DELETE`. Root `mvn -o clean verify` passed with PostgreSQL running (common 67, admin-client 32 with 1 skipped, user-client 64, server 102 with none skipped). A live `server.jar` on the Docker database passed 18/18 protocol checks against direct SQL: `admin_dev` signs in with a `login_history` row and no `app_open`, and every admin session is closed after LOGOUT; `ADMIN_LIST_USERS` for 2026 returns the same 30 USER accounts as SQL and no ADMIN account; a single day is inclusive; a reversed range returns `VALIDATION_FAILED`; `ADMIN_GET_MONTHLY_REGISTRATIONS` and `ADMIN_GET_MONTHLY_ACTIVE_USERS` return 12 months that match SQL in Vietnam time, and each month of A6 equals the A5 total for that month; two `alice_sample` sign-ins add two `app_open` rows while A9 still counts her once that month. Those two sign-ins remain in the local database. Final review remains with the developers.
+
+
+## 2026-11-30 — Implement Issue A1: User Directory & Management (Requirement 1.2.1)
+
+Tool: Antigravity AI Assistant.
+
+Asked for: Implement Issue A1 Quản lý danh sách người dùng (Requirement 1.2.1) following the Spec-Kit workflow on branch `feature/admin-client-v2-a1`. Test thoroughly all operations and verify database mutations. Clean up temporary test files.
+
+Changed:
+- Spec-Kit artifacts: created `spec.md`, `plan.md`, `tasks.md` under `specs/006-admin-client-v2/admin-user-management/` and updated `.specify/feature.json`.
+- Server Handlers (`server/src/main/java/com/chat/server/handler/impl/`):
+  - `AdminCreateUserHandler.java`: handles `ADMIN_CREATE_USER`, validates fields, enforces unique username/email, hashes password with BCrypt, inserts into `users`, and returns `AdminUserInfo`.
+  - `AdminUpdateUserHandler.java`: handles `ADMIN_UPDATE_USER`, checks user existence, validates non-duplicate email, updates profile and role.
+  - `AdminDeleteUserHandler.java`: handles `ADMIN_DELETE_USER`, performs soft deletion (`deleted_at = NOW()`, status `DELETED`), terminates active session via `OnlineSessionRegistry`.
+  - `AdminSetAccountStatusHandler.java`: handles `ADMIN_SET_ACCOUNT_STATUS`, updates status between `ACTIVE` and `LOCKED`, disconnects active session on lock, rejects modifications on deleted accounts.
+  - `AdminResetPasswordHandler.java`: handles `ADMIN_RESET_PASSWORD`, validates minimum 6 chars, hashes new password with BCrypt and persists it.
+- `OnlineSessionRegistry`: added `disconnectUser(long userId)` to close connections for suspended or deleted accounts.
+- Admin Client (`UserManagementPanel.java`): wired to `SocketClient` with 5-second timeout, asynchronous dispatch, and UI updates on Swing EDT; connected live requests for `ADMIN_LIST_USERS`, `ADMIN_CREATE_USER`, `ADMIN_UPDATE_USER`, `ADMIN_SET_ACCOUNT_STATUS`, `ADMIN_RESET_PASSWORD`, and `ADMIN_DELETE_USER`; falls back gracefully to local store when disconnected.
+- Unit Tests:
+  - Added `AdminCreateUserHandlerTest`, `AdminUpdateUserHandlerTest`, `AdminDeleteUserHandlerTest`, `AdminSetAccountStatusHandlerTest`, `AdminResetPasswordHandlerTest` in `server`.
+  - Added `UserManagementPanelTest` in `admin-client`.
+  - Updated `AuthHandlerTestSupport.StubUserRepository` to support mutable mock storage for user lifecycle tests.
+- Verification: created and executed a full end-to-end lifecycle verification test (`AdminUserManagementFullFlowTest`) covering all 8 states (create, list, update, lock, unlock, reset password, soft delete, conflict guard on deleted accounts), confirming exact field mutations, and then removed the temporary test file.
+
+Kept: Existing repository queries, database schema, common DTO contracts, and client theme styling.
+
+Rejected: Running `mvn spotless:apply` across unrelated files.
