@@ -1,9 +1,37 @@
 package com.chat.admin.view;
 
-import com.chat.common.ui.ChatTheme;
+import com.chat.admin.controller.AdminAuthController;
 import com.chat.admin.controller.UserManagementController;
 import com.chat.admin.model.AdminMockDataStore;
 import com.chat.admin.model.AdminUser;
+import com.chat.admin.network.SocketClient;
+import com.chat.common.dto.ResponseEnvelope;
+import com.chat.common.dto.admin.AccountStatusUpdate;
+import com.chat.common.dto.admin.AdminCreateUserRequest;
+import com.chat.common.dto.admin.AdminPasswordResetRequest;
+import com.chat.common.dto.admin.AdminUpdateUserRequest;
+import com.chat.common.dto.admin.AdminUserFilter;
+import com.chat.common.dto.admin.AdminUserInfo;
+import com.chat.common.dto.auth.RegisterRequest;
+import com.chat.common.dto.common.PageRequest;
+import com.chat.common.dto.common.PageResult;
+import com.chat.common.dto.common.SortSpec;
+import com.chat.common.dto.social.UserTarget;
+import com.chat.common.dto.user.UpdateProfileRequest;
+import com.chat.common.dto.user.UserAccountDetail;
+import com.chat.common.dto.user.UserSummary;
+import com.chat.common.enums.AccountStatus;
+import com.chat.common.enums.ActionType;
+import com.chat.common.enums.Gender;
+import com.chat.common.enums.SortDirection;
+import com.chat.common.enums.UserRole;
+import com.chat.common.ui.ChatTheme;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.databind.json.JsonMapper;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.FlowLayout;
@@ -13,23 +41,25 @@ import java.awt.GridBagLayout;
 import java.awt.Insets;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
-import javax.swing.JMenuItem;
-import javax.swing.JPopupMenu;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JDialog;
 import javax.swing.JLabel;
+import javax.swing.JMenuItem;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JPasswordField;
+import javax.swing.JPopupMenu;
 import javax.swing.JTable;
 import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
@@ -58,8 +88,15 @@ public final class UserManagementPanel extends JPanel {
     "STATUS"
   };
 
-  private final UserManagementController controller = new UserManagementController();
-  private final AdminMockDataStore dataStore = AdminMockDataStore.getInstance();
+  private static final long RESPONSE_TIMEOUT_SECONDS = 5;
+
+  private final SocketClient socketClient;
+  private final ObjectMapper mapper;
+  private final UserManagementController controller;
+  private final AdminMockDataStore dataStore;
+
+  private final List<AdminUser> loadedUsers = new ArrayList<>();
+
   private final JTextField searchField =
       ChatTheme.createSearchField("Search by username, full name, or email...", 18);
   private final JComboBox<String> statusCombo =
@@ -87,6 +124,20 @@ public final class UserManagementPanel extends JPanel {
   private Consumer<AdminUser> historyInspectorCallback;
 
   public UserManagementPanel() {
+    this(AdminAuthController.getSharedSocketClient());
+  }
+
+  public UserManagementPanel(SocketClient socketClient) {
+    this.socketClient = socketClient;
+    this.mapper =
+        JsonMapper.builder()
+            .addModule(new JavaTimeModule())
+            .disable(DeserializationFeature.ADJUST_DATES_TO_CONTEXT_TIME_ZONE)
+            .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
+            .build();
+    this.dataStore = AdminMockDataStore.getInstance();
+    this.controller = new UserManagementController(dataStore);
+
     setLayout(new BorderLayout(0, 14));
     setBackground(ChatTheme.CANVAS_BG);
 
@@ -182,7 +233,8 @@ public final class UserManagementPanel extends JPanel {
     selectedUserLabel.setFont(ChatTheme.FONT_BODY_BOLD);
     selectedUserLabel.setForeground(Color.WHITE);
 
-    JPanel actionButtons = new JPanel(AdminUIComponents.createWrapFlowLayout(FlowLayout.RIGHT, 8, 2));
+    JPanel actionButtons =
+        new JPanel(AdminUIComponents.createWrapFlowLayout(FlowLayout.RIGHT, 8, 2));
     actionButtons.setOpaque(false);
 
     JButton editBtn = ChatTheme.createSecondaryButton("Edit Profile");
@@ -212,24 +264,26 @@ public final class UserManagementPanel extends JPanel {
   }
 
   private void wireEvents() {
-    DocumentListener docListener =
-        new DocumentListener() {
-          @Override
-          public void insertUpdate(DocumentEvent e) {
-            refreshTableData();
-          }
+    searchField
+        .getDocument()
+        .addDocumentListener(
+            new DocumentListener() {
+              @Override
+              public void insertUpdate(DocumentEvent e) {
+                refreshTableData();
+              }
 
-          @Override
-          public void removeUpdate(DocumentEvent e) {
-            refreshTableData();
-          }
+              @Override
+              public void removeUpdate(DocumentEvent e) {
+                refreshTableData();
+              }
 
-          @Override
-          public void changedUpdate(DocumentEvent e) {
-            refreshTableData();
-          }
-        };
-    searchField.getDocument().addDocumentListener(docListener);
+              @Override
+              public void changedUpdate(DocumentEvent e) {
+                refreshTableData();
+              }
+            });
+
     statusCombo.addActionListener(e -> refreshTableData());
     sortCombo.addActionListener(e -> refreshTableData());
 
@@ -241,30 +295,32 @@ public final class UserManagementPanel extends JPanel {
                 updateSelectedUserBanner();
               }
             });
+
     setupTableContextMenu();
   }
 
   private void setupTableContextMenu() {
     JPopupMenu contextMenu = new JPopupMenu();
-    JMenuItem viewHistoryItem = new JMenuItem("View History & Network");
-    JMenuItem editItem = new JMenuItem("Edit Profile");
-    JMenuItem lockToggleItem = new JMenuItem("Lock / Unlock User");
-    JMenuItem resetPassItem = new JMenuItem("Reset Password");
-    JMenuItem deleteItem = new JMenuItem("Delete User");
+    JMenuItem editItem = new JMenuItem("Edit User Profile");
+    JMenuItem lockItem = new JMenuItem("Toggle Lock Status");
+    JMenuItem resetItem = new JMenuItem("Reset Password");
+    JMenuItem deleteItem = new JMenuItem("Deactivate User");
+    JMenuItem historyItem = new JMenuItem("View Login History & Friends");
 
-    viewHistoryItem.addActionListener(e -> handleViewHistoryAndFriends());
-    editItem.addActionListener(e -> getSelectedUser().ifPresent(this::showAddOrEditUserDialog));
-    lockToggleItem.addActionListener(e -> handleLockToggle());
-    resetPassItem.addActionListener(e -> handlePasswordReset());
+    editItem.addActionListener(
+        e -> getSelectedUser().ifPresent(this::showAddOrEditUserDialog));
+    lockItem.addActionListener(e -> handleLockToggle());
+    resetItem.addActionListener(e -> handlePasswordReset());
     deleteItem.addActionListener(e -> handleDeleteUser());
+    historyItem.addActionListener(e -> handleViewHistoryAndFriends());
 
-    contextMenu.add(viewHistoryItem);
-    contextMenu.addSeparator();
     contextMenu.add(editItem);
-    contextMenu.add(lockToggleItem);
-    contextMenu.add(resetPassItem);
+    contextMenu.add(lockItem);
+    contextMenu.add(resetItem);
     contextMenu.addSeparator();
     contextMenu.add(deleteItem);
+    contextMenu.addSeparator();
+    contextMenu.add(historyItem);
 
     userTable.addMouseListener(
         new MouseAdapter() {
@@ -295,16 +351,79 @@ public final class UserManagementPanel extends JPanel {
         getSelectedUserWithoutPrompt().map(AdminUser::getUsername).orElse(null);
 
     String query =
-        searchField.getText() == null ? "" : searchField.getText().trim().toLowerCase();
+        searchField.getText() == null ? "" : searchField.getText().trim();
     String statusFilter = (String) statusCombo.getSelectedItem();
     int sortIdx = sortCombo.getSelectedIndex();
 
-    List<AdminUser> filtered = controller.filterAndSortUsers(query, statusFilter, sortIdx);
+    if (socketClient != null && socketClient.isConnected()) {
+      AccountStatus status = null;
+      if ("Active".equalsIgnoreCase(statusFilter)) {
+        status = AccountStatus.ACTIVE;
+      } else if ("Locked".equalsIgnoreCase(statusFilter)) {
+        status = AccountStatus.LOCKED;
+      }
 
+      SortSpec sortSpec =
+          switch (sortIdx) {
+            case 1 -> new SortSpec("createdAt", SortDirection.ASC);
+            case 2 -> new SortSpec("name", SortDirection.ASC);
+            case 3 -> new SortSpec("name", SortDirection.DESC);
+            default -> new SortSpec("createdAt", SortDirection.DESC);
+          };
+
+      AdminUserFilter filter =
+          new AdminUserFilter(
+              query.isEmpty() ? null : query,
+              status,
+              null,
+              sortSpec,
+              new PageRequest(0, 100));
+
+      socketClient
+          .sendAsync(ActionType.ADMIN_LIST_USERS, filter)
+          .orTimeout(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+          .whenComplete(
+              (response, ex) ->
+                  SwingUtilities.invokeLater(
+                      () -> {
+                        if (ex != null) {
+                          countSummaryLabel.setText("Error loading users: " + ex.getMessage());
+                          return;
+                        }
+                        if (response == null || !response.success() || response.data() == null) {
+                          String msg = response != null ? response.message() : "Unknown error";
+                          countSummaryLabel.setText("Server error: " + msg);
+                          return;
+                        }
+                        try {
+                          PageResult<AdminUserInfo> page =
+                              mapper.convertValue(
+                                  response.data(),
+                                  new TypeReference<PageResult<AdminUserInfo>>() {});
+                          loadedUsers.clear();
+                          if (page.items() != null) {
+                            for (AdminUserInfo info : page.items()) {
+                              loadedUsers.add(toAdminUser(info));
+                            }
+                          }
+                          renderUsersToTable(loadedUsers, page.totalItems(), selectedUsername);
+                        } catch (Exception parseEx) {
+                          countSummaryLabel.setText("Data parsing error");
+                        }
+                      }));
+    } else {
+      loadedUsers.clear();
+      loadedUsers.addAll(controller.filterAndSortUsers(query, statusFilter, sortIdx));
+      renderUsersToTable(loadedUsers, controller.getTotalUserCount(), selectedUsername);
+    }
+  }
+
+  private void renderUsersToTable(
+      List<AdminUser> users, long totalCount, String selectedUsername) {
     tableModel.setRowCount(0);
     int rowToSelect = -1;
-    for (int i = 0; i < filtered.size(); i++) {
-      AdminUser u = filtered.get(i);
+    for (int i = 0; i < users.size(); i++) {
+      AdminUser u = users.get(i);
       tableModel.addRow(
           new Object[] {
             u.getId(),
@@ -322,12 +441,7 @@ public final class UserManagementPanel extends JPanel {
       }
     }
 
-    countSummaryLabel.setText(
-        "Showing "
-            + filtered.size()
-            + " of "
-            + controller.getTotalUserCount()
-            + " total user accounts");
+    countSummaryLabel.setText("Showing " + users.size() + " of " + totalCount + " total user accounts");
 
     if (rowToSelect >= 0) {
       userTable.setRowSelectionInterval(rowToSelect, rowToSelect);
@@ -335,6 +449,31 @@ public final class UserManagementPanel extends JPanel {
       userTable.setRowSelectionInterval(0, 0);
     }
     updateSelectedUserBanner();
+  }
+
+  private AdminUser toAdminUser(AdminUserInfo info) {
+    UserAccountDetail acc = info.account();
+    UserSummary sum = acc.summary();
+    LocalDateTime created =
+        acc.createdAt() != null
+            ? acc.createdAt().atZoneSameInstant(ZoneId.of("Asia/Ho_Chi_Minh")).toLocalDateTime()
+            : LocalDateTime.now();
+    boolean isLocked = sum.accountStatus() == AccountStatus.LOCKED;
+    return new AdminUser(
+        String.valueOf(sum.userId()),
+        sum.username(),
+        sum.fullName(),
+        acc.email(),
+        acc.address(),
+        acc.dateOfBirth(),
+        acc.gender() != null ? acc.gender().name() : "OTHER",
+        created,
+        isLocked,
+        0,
+        0,
+        0,
+        0,
+        0);
   }
 
   private void updateSelectedUserBanner() {
@@ -363,11 +502,10 @@ public final class UserManagementPanel extends JPanel {
 
   private Optional<AdminUser> getSelectedUserWithoutPrompt() {
     int row = userTable.getSelectedRow();
-    if (row < 0) {
+    if (row < 0 || row >= loadedUsers.size()) {
       return Optional.empty();
     }
-    String rawUsername = String.valueOf(tableModel.getValueAt(row, 1));
-    return dataStore.findUserByUsername(rawUsername);
+    return Optional.of(loadedUsers.get(row));
   }
 
   private Optional<AdminUser> getSelectedUser() {
@@ -387,28 +525,23 @@ public final class UserManagementPanel extends JPanel {
     Frame owner = (Frame) SwingUtilities.getWindowAncestor(this);
     JDialog dialog =
         new JDialog(owner, isEdit ? "Edit User Profile" : "Add New User Account", true);
-    dialog.setSize(460, 440);
+    dialog.setSize(460, isEdit ? 440 : 490);
     dialog.setLocationRelativeTo(this);
 
     JPanel form = new JPanel(new GridBagLayout());
     form.setBackground(ChatTheme.SURFACE_WHITE);
     form.setBorder(BorderFactory.createEmptyBorder(18, 24, 18, 24));
 
-    JTextField usernameInput =
-        new JTextField(isEdit ? existingUser.getUsername() : "", 20);
+    JTextField usernameInput = new JTextField(isEdit ? existingUser.getUsername() : "", 20);
     usernameInput.setEnabled(!isEdit);
-    JTextField fullNameInput =
-        new JTextField(isEdit ? existingUser.getFullName() : "", 20);
+    JPasswordField passwordInput = new JPasswordField(20);
+    JTextField fullNameInput = new JTextField(isEdit ? existingUser.getFullName() : "", 20);
     JTextField emailInput = new JTextField(isEdit ? existingUser.getEmail() : "", 20);
-    JTextField addressInput =
-        new JTextField(isEdit ? existingUser.getAddress() : "TP.HCM", 20);
+    JTextField addressInput = new JTextField(isEdit ? existingUser.getAddress() : "TP.HCM", 20);
     JTextField dobInput =
         AdminUIComponents.createDateField(
-            isEdit
-                ? existingUser.getDateOfBirth().format(ChatTheme.DATE_FMT)
-                : "2002-01-15");
-    JComboBox<String> genderInput =
-        new JComboBox<>(new String[] {"Male", "Female", "Other"});
+            isEdit ? existingUser.getDateOfBirth().format(ChatTheme.DATE_FMT) : "2002-01-15");
+    JComboBox<String> genderInput = new JComboBox<>(new String[] {"Male", "Female", "Other"});
     if (isEdit) {
       genderInput.setSelectedItem(existingUser.getGender());
     }
@@ -418,35 +551,49 @@ public final class UserManagementPanel extends JPanel {
     dobRow.add(dobInput, BorderLayout.CENTER);
     dobRow.add(AdminUIComponents.createCalendarButton(dobInput, null), BorderLayout.EAST);
 
-    String[] labels = {
-      "Username (*):",
-      "Full Name (*):",
-      "Email Address (*):",
-      "Address (*):",
-      "Date of Birth (YYYY-MM-DD):",
-      "Gender:"
-    };
-    java.awt.Component[] fields = {
-      usernameInput, fullNameInput, emailInput, addressInput, dobRow, genderInput
-    };
+    List<String> labels = new ArrayList<>();
+    List<java.awt.Component> fields = new ArrayList<>();
+
+    labels.add("Username (*):");
+    fields.add(usernameInput);
+
+    if (!isEdit) {
+      labels.add("Password (*):");
+      fields.add(passwordInput);
+    }
+
+    labels.add("Full Name (*):");
+    fields.add(fullNameInput);
+
+    labels.add("Email Address (*):");
+    fields.add(emailInput);
+
+    labels.add("Address (*):");
+    fields.add(addressInput);
+
+    labels.add("Date of Birth (YYYY-MM-DD):");
+    fields.add(dobRow);
+
+    labels.add("Gender:");
+    fields.add(genderInput);
 
     GridBagConstraints gbc = new GridBagConstraints();
     gbc.insets = new Insets(6, 6, 6, 6);
     gbc.fill = GridBagConstraints.HORIZONTAL;
-    for (int i = 0; i < labels.length; i++) {
+    for (int i = 0; i < labels.size(); i++) {
       gbc.gridx = 0;
       gbc.gridy = i;
       gbc.weightx = 0.35;
-      JLabel lbl = new JLabel(labels[i]);
+      JLabel lbl = new JLabel(labels.get(i));
       lbl.setFont(ChatTheme.FONT_BODY_BOLD);
       form.add(lbl, gbc);
 
       gbc.gridx = 1;
       gbc.weightx = 0.65;
-      if (fields[i] != dobInput) {
-        fields[i].setFont(ChatTheme.FONT_BODY);
+      if (fields.get(i) != dobInput) {
+        fields.get(i).setFont(ChatTheme.FONT_BODY);
       }
-      form.add(fields[i], gbc);
+      form.add(fields.get(i), gbc);
     }
 
     JPanel footer = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 10));
@@ -458,16 +605,19 @@ public final class UserManagementPanel extends JPanel {
 
     JButton saveBtn =
         ChatTheme.createPrimaryButton(isEdit ? "Save Changes" : "Create Account");
+
     saveBtn.addActionListener(
         e -> {
           String username = usernameInput.getText().trim();
+          String password = new String(passwordInput.getPassword()).trim();
           String fullName = fullNameInput.getText().trim();
           String email = emailInput.getText().trim();
           String address = addressInput.getText().trim();
           String dobStr = dobInput.getText().trim();
-          String gender = String.valueOf(genderInput.getSelectedItem());
+          String genderStr = String.valueOf(genderInput.getSelectedItem());
 
           if (username.isEmpty()
+              || (!isEdit && password.isEmpty())
               || fullName.isEmpty()
               || email.isEmpty()
               || address.isEmpty()
@@ -475,6 +625,14 @@ public final class UserManagementPanel extends JPanel {
             JOptionPane.showMessageDialog(
                 dialog,
                 "All fields marked with (*) are required.",
+                "Validation Error",
+                JOptionPane.ERROR_MESSAGE);
+            return;
+          }
+          if (!isEdit && password.length() < 6) {
+            JOptionPane.showMessageDialog(
+                dialog,
+                "Password must be at least 6 characters long.",
                 "Validation Error",
                 JOptionPane.ERROR_MESSAGE);
             return;
@@ -517,26 +675,102 @@ public final class UserManagementPanel extends JPanel {
             return;
           }
 
-          if (!isEdit && dataStore.findUserByUsername(username).isPresent()) {
-            JOptionPane.showMessageDialog(
-                dialog,
-                "Username '@" + username + "' already exists.",
-                "Duplicate Username",
-                JOptionPane.ERROR_MESSAGE);
-            return;
-          }
+          Gender genderEnum = parseGender(genderStr);
 
-          if (isEdit) {
-            existingUser.setFullName(fullName);
-            existingUser.setEmail(email);
-            existingUser.setAddress(address);
-            existingUser.setDateOfBirth(dob);
-            existingUser.setGender(gender);
-            dataStore.notifyListeners();
+          if (socketClient != null && socketClient.isConnected()) {
+            if (isEdit) {
+              long userId = Long.parseLong(existingUser.getId());
+              UpdateProfileRequest profile =
+                  new UpdateProfileRequest(fullName, email, address, dob, genderEnum);
+              AdminUpdateUserRequest req =
+                  new AdminUpdateUserRequest(userId, profile, UserRole.USER);
+              socketClient
+                  .sendAsync(ActionType.ADMIN_UPDATE_USER, req)
+                  .orTimeout(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                  .whenComplete(
+                      (response, ex) ->
+                          SwingUtilities.invokeLater(
+                              () -> {
+                                if (ex != null) {
+                                  JOptionPane.showMessageDialog(
+                                      dialog,
+                                      "Network error: " + ex.getMessage(),
+                                      "Error",
+                                      JOptionPane.ERROR_MESSAGE);
+                                  return;
+                                }
+                                if (response != null && response.success()) {
+                                  dialog.dispose();
+                                  JOptionPane.showMessageDialog(
+                                      this,
+                                      "User profile updated successfully.",
+                                      "Success",
+                                      JOptionPane.INFORMATION_MESSAGE);
+                                  refreshTableData();
+                                } else {
+                                  String msg =
+                                      response != null ? response.message() : "Update failed";
+                                  JOptionPane.showMessageDialog(
+                                      dialog, msg, "Error", JOptionPane.ERROR_MESSAGE);
+                                }
+                              }));
+            } else {
+              RegisterRequest register =
+                  new RegisterRequest(
+                      username, password, email, fullName, address, dob, genderEnum);
+              AdminCreateUserRequest req = new AdminCreateUserRequest(register, UserRole.USER);
+              socketClient
+                  .sendAsync(ActionType.ADMIN_CREATE_USER, req)
+                  .orTimeout(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                  .whenComplete(
+                      (response, ex) ->
+                          SwingUtilities.invokeLater(
+                              () -> {
+                                if (ex != null) {
+                                  JOptionPane.showMessageDialog(
+                                      dialog,
+                                      "Network error: " + ex.getMessage(),
+                                      "Error",
+                                      JOptionPane.ERROR_MESSAGE);
+                                  return;
+                                }
+                                if (response != null && response.success()) {
+                                  dialog.dispose();
+                                  JOptionPane.showMessageDialog(
+                                      this,
+                                      "User account @" + username + " created successfully.",
+                                      "Success",
+                                      JOptionPane.INFORMATION_MESSAGE);
+                                  refreshTableData();
+                                } else {
+                                  String msg =
+                                      response != null ? response.message() : "Creation failed";
+                                  JOptionPane.showMessageDialog(
+                                      dialog, msg, "Error", JOptionPane.ERROR_MESSAGE);
+                                }
+                              }));
+            }
           } else {
-            dataStore.addUser(username, fullName, email, address, dob, gender);
+            if (!isEdit && dataStore.findUserByUsername(username).isPresent()) {
+              JOptionPane.showMessageDialog(
+                  dialog,
+                  "Username '@" + username + "' already exists.",
+                  "Duplicate Username",
+                  JOptionPane.ERROR_MESSAGE);
+              return;
+            }
+            if (isEdit) {
+              existingUser.setFullName(fullName);
+              existingUser.setEmail(email);
+              existingUser.setAddress(address);
+              existingUser.setDateOfBirth(dob);
+              existingUser.setGender(genderStr);
+              dataStore.notifyListeners();
+            } else {
+              dataStore.addUser(username, fullName, email, address, dob, genderStr);
+            }
+            dialog.dispose();
           }
-          dialog.dispose();
         });
 
     footer.add(cancelBtn);
@@ -548,20 +782,71 @@ public final class UserManagementPanel extends JPanel {
     dialog.setVisible(true);
   }
 
+  private Gender parseGender(String str) {
+    if (str == null) return Gender.OTHER;
+    try {
+      return Gender.valueOf(str.trim().toUpperCase());
+    } catch (Exception e) {
+      return Gender.OTHER;
+    }
+  }
+
   private void handleLockToggle() {
     getSelectedUser()
         .ifPresent(
             user -> {
-              boolean nowLocked = controller.toggleUserLock(user.getUsername());
-              JOptionPane.showMessageDialog(
-                  this,
-                  "Account @"
-                      + user.getUsername()
-                      + " is now "
-                      + (nowLocked ? "LOCKED" : "ACTIVE")
-                      + ".",
-                  "Account Status Updated",
-                  JOptionPane.INFORMATION_MESSAGE);
+              long userId;
+              try {
+                userId = Long.parseLong(user.getId());
+              } catch (NumberFormatException ex) {
+                userId = -1;
+              }
+
+              if (socketClient != null && socketClient.isConnected() && userId > 0) {
+                AccountStatus newStatus =
+                    user.isLocked() ? AccountStatus.ACTIVE : AccountStatus.LOCKED;
+                AccountStatusUpdate update = new AccountStatusUpdate(userId, newStatus);
+                socketClient
+                    .sendAsync(ActionType.ADMIN_SET_ACCOUNT_STATUS, update)
+                    .orTimeout(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                    .whenComplete(
+                        (response, ex) ->
+                            SwingUtilities.invokeLater(
+                                () -> {
+                                  if (ex != null) {
+                                    JOptionPane.showMessageDialog(
+                                        this,
+                                        "Network error: " + ex.getMessage(),
+                                        "Error",
+                                        JOptionPane.ERROR_MESSAGE);
+                                    return;
+                                  }
+                                  if (response != null && response.success()) {
+                                    JOptionPane.showMessageDialog(
+                                        this,
+                                        "Account @" + user.getUsername() + " is now " + newStatus + ".",
+                                        "Account Status Updated",
+                                        JOptionPane.INFORMATION_MESSAGE);
+                                    refreshTableData();
+                                  } else {
+                                    String msg =
+                                        response != null ? response.message() : "Failed to update status";
+                                    JOptionPane.showMessageDialog(
+                                        this, msg, "Error", JOptionPane.ERROR_MESSAGE);
+                                  }
+                                }));
+              } else {
+                boolean nowLocked = controller.toggleUserLock(user.getUsername());
+                JOptionPane.showMessageDialog(
+                    this,
+                    "Account @"
+                        + user.getUsername()
+                        + " is now "
+                        + (nowLocked ? "LOCKED" : "ACTIVE")
+                        + ".",
+                    "Account Status Updated",
+                    JOptionPane.INFORMATION_MESSAGE);
+              }
             });
   }
 
@@ -594,12 +879,55 @@ public final class UserManagementPanel extends JPanel {
                       JOptionPane.ERROR_MESSAGE);
                   return;
                 }
-                controller.resetPassword(user, newPass);
-                JOptionPane.showMessageDialog(
-                    this,
-                    "Password for @" + user.getUsername() + " has been updated successfully.",
-                    "Password Updated",
-                    JOptionPane.INFORMATION_MESSAGE);
+
+                long userId;
+                try {
+                  userId = Long.parseLong(user.getId());
+                } catch (NumberFormatException ex) {
+                  userId = -1;
+                }
+
+                if (socketClient != null && socketClient.isConnected() && userId > 0) {
+                  AdminPasswordResetRequest req = new AdminPasswordResetRequest(userId, newPass);
+                  socketClient
+                      .sendAsync(ActionType.ADMIN_RESET_PASSWORD, req)
+                      .orTimeout(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                      .whenComplete(
+                          (response, ex) ->
+                              SwingUtilities.invokeLater(
+                                  () -> {
+                                    if (ex != null) {
+                                      JOptionPane.showMessageDialog(
+                                          this,
+                                          "Network error: " + ex.getMessage(),
+                                          "Error",
+                                          JOptionPane.ERROR_MESSAGE);
+                                      return;
+                                    }
+                                    if (response != null && response.success()) {
+                                      JOptionPane.showMessageDialog(
+                                          this,
+                                          "Password for @"
+                                              + user.getUsername()
+                                              + " has been updated successfully.",
+                                          "Password Updated",
+                                          JOptionPane.INFORMATION_MESSAGE);
+                                      refreshTableData();
+                                    } else {
+                                      String msg =
+                                          response != null ? response.message() : "Failed to reset password";
+                                      JOptionPane.showMessageDialog(
+                                          this, msg, "Error", JOptionPane.ERROR_MESSAGE);
+                                    }
+                                  }));
+                } else {
+                  controller.resetPassword(user, newPass);
+                  JOptionPane.showMessageDialog(
+                      this,
+                      "Password for @" + user.getUsername() + " has been updated successfully.",
+                      "Password Updated",
+                      JOptionPane.INFORMATION_MESSAGE);
+                }
               }
             });
   }
@@ -620,7 +948,47 @@ public final class UserManagementPanel extends JPanel {
                       JOptionPane.YES_NO_OPTION,
                       JOptionPane.WARNING_MESSAGE);
               if (confirm == JOptionPane.YES_OPTION) {
-                controller.deleteUser(user.getUsername());
+                long userId;
+                try {
+                  userId = Long.parseLong(user.getId());
+                } catch (NumberFormatException ex) {
+                  userId = -1;
+                }
+
+                if (socketClient != null && socketClient.isConnected() && userId > 0) {
+                  UserTarget target = new UserTarget(userId);
+                  socketClient
+                      .sendAsync(ActionType.ADMIN_DELETE_USER, target)
+                      .orTimeout(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                      .whenComplete(
+                          (response, ex) ->
+                              SwingUtilities.invokeLater(
+                                  () -> {
+                                    if (ex != null) {
+                                      JOptionPane.showMessageDialog(
+                                          this,
+                                          "Network error: " + ex.getMessage(),
+                                          "Error",
+                                          JOptionPane.ERROR_MESSAGE);
+                                      return;
+                                    }
+                                    if (response != null && response.success()) {
+                                      JOptionPane.showMessageDialog(
+                                          this,
+                                          "Account @" + user.getUsername() + " has been deactivated.",
+                                          "Account Deactivated",
+                                          JOptionPane.INFORMATION_MESSAGE);
+                                      refreshTableData();
+                                    } else {
+                                      String msg =
+                                          response != null ? response.message() : "Failed to delete user";
+                                      JOptionPane.showMessageDialog(
+                                          this, msg, "Error", JOptionPane.ERROR_MESSAGE);
+                                    }
+                                  }));
+                } else {
+                  controller.deleteUser(user.getUsername());
+                }
               }
             });
   }
