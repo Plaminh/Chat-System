@@ -11,6 +11,7 @@ import com.chat.common.enums.ComparisonOperator;
 import com.chat.common.enums.FriendRequestDirection;
 import com.chat.common.enums.FriendRequestStatus;
 import com.chat.common.enums.SortDirection;
+import com.chat.common.enums.UserRole;
 import com.chat.server.model.FriendRequest;
 import com.chat.server.model.FriendRequestView;
 import com.chat.server.model.FriendStatisticRow;
@@ -198,6 +199,37 @@ class SocialRepositoryTest extends RepositoryTestSupport {
                   .map(r -> r.user().userId())
                   .toList(),
               "soft-deleted y stays listed: 1 direct friend (b), 3 friends of friends (me, a, x)");
+        });
+  }
+
+  @Test
+  void friendStatisticsLeaveAdministratorsOut() {
+    inRollback(
+        () -> {
+          long user = newUser("sStRoleUser");
+          long admin = newUser("sStRoleAdmin", UserRole.ADMIN);
+          friendships.insert(user, admin, null);
+
+          SortSpec byName = new SortSpec("name", SortDirection.ASC);
+          List<Long> listed =
+              friendships.findStatistics("sStRole", null, null, byName, FIRST_PAGE).items().stream()
+                  .map(r -> r.user().userId())
+                  .toList();
+          assertEquals(List.of(user), listed);
+
+          List<Long> oneDirect =
+              friendships
+                  .findStatistics(
+                      "sStRole",
+                      new NumericFilter(ComparisonOperator.EQ, 1),
+                      null,
+                      byName,
+                      FIRST_PAGE)
+                  .items()
+                  .stream()
+                  .map(r -> r.user().userId())
+                  .toList();
+          assertEquals(List.of(user), oneDirect, "the admin also has one friend but is not listed");
         });
   }
 

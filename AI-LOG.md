@@ -2038,3 +2038,19 @@ Kept: `common` DTOs and protocol, the database schema, `AdminMockDataStore` itse
 Rejected: Running `mvn spotless:apply`; sending ACCOUNT_STATUS_CHANGED on delete (the issue asks for lock only); handling the event in user-client (not part of A1); committing or pushing.
 
 By hand: Root `mvn -B verify` passed with PostgreSQL running (common 67, admin-client 38 with 1 skipped, user-client 69, server 177 with none skipped). A live `server.jar` on the Docker database passed 33/33 protocol checks as `admin_dev`: filters, sort, paging, create, update, lock with the event and disconnect, unlock, password reset, per-user login history, the friend network of `alice_sample` (bob and carol with their seed friendship dates, 1 friend of a friend) and soft delete; the two probe accounts were removed afterwards. The server needed `-Dspring.mail.host=localhost` to start (see the U3 note). The new files pass `spotless:check`; the five edited files that fail it already failed on `dev`. The Swing screens were not driven by hand; final review remains with the developers.
+
+## 2026-11-30 — Complete A7: leave ADMIN out of friend statistics, no mock data, paging
+
+Tool: Claude Code (Claude Opus 5.5).
+
+Asked for: Check A7 (friend statistics) on `dev` against its issue and fix what was missing.
+
+Changed:
+- Server: `FriendshipRepository.findStatistics` lists only `role = 'user'` accounts, as the issue requires; ADMIN accounts were listed before and made the `=`/`<`/`>` filters return them. Counts still use every friendship. Added `SocialRepositoryTest.friendStatisticsLeaveAdministratorsOut`.
+- Admin client: removed `AdminMockDataStore` and the mock renderer from `FriendStatsPanel`; without a connection the table is empty with a "Not connected" message. The panel requests pages of 20 with Prev/Next and "Page x / y", ignores late responses, and resets to page 1 when the filter or sort changes. Dropped the always-empty email column; the average and maximum cards now say they cover the current page. `FriendStatsPanelTest` checks the disconnected state, the rendered counts and the next-page request.
+
+Kept: `common` DTOs and protocol, the database schema, the counting query, locked and soft-deleted USER accounts in the statistics.
+
+Rejected: Running `mvn spotless:apply` (`FriendStatsPanel` already failed `spotless:check` on `dev`); excluding admin friendships from the counts (the issue only asks to hide ADMIN rows); committing or pushing.
+
+By hand: Root `mvn -B verify` passed with PostgreSQL running (common 67, admin-client 39 with 1 skipped, user-client 69, server 178 with none skipped). A live `server.jar` passed 13/13 checks against an independent count from the `friendships` table, using nine temporary friendships (two with `admin_dev`) that were removed afterwards: no ADMIN rows, every USER row matches, the hand-checked users have 4/3 and 3/3, and `=`, `<`, `>` on direct friends and `>` on friends of friends return exactly the expected users. Before the fix the same run showed `admin_dev` and `admin_demo` in the results. The Swing screen was not driven by hand; final review remains with the developers.

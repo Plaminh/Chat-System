@@ -1,8 +1,6 @@
 package com.chat.admin.view;
 
 import com.chat.admin.controller.AdminAuthController;
-import com.chat.admin.model.AdminMockDataStore;
-import com.chat.admin.model.AdminUser;
 import com.chat.admin.network.SocketClient;
 import com.chat.common.dto.ResponseEnvelope;
 import com.chat.common.dto.common.NumericFilter;
@@ -26,8 +24,6 @@ import java.awt.Color;
 import java.awt.FlowLayout;
 import java.awt.GridLayout;
 import java.time.ZoneId;
-import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import javax.swing.BorderFactory;
@@ -57,7 +53,6 @@ public final class FriendStatsPanel extends JPanel {
   private static final String[] COLUMNS = {
     "USERNAME",
     "FULL NAME",
-    "EMAIL ADDRESS",
     "CREATED DATE",
     "DIRECT FRIENDS",
     "FRIENDS OF FRIENDS (2ND-DEGREE)",
@@ -65,10 +60,19 @@ public final class FriendStatsPanel extends JPanel {
   };
 
   private static final long RESPONSE_TIMEOUT_SECONDS = 5;
+  static final int PAGE_SIZE = 20;
+  private static final String NOT_CONNECTED_MESSAGE =
+      "Not connected to the server. Please sign in again.";
 
   private final SocketClient socketClient;
   private final ObjectMapper mapper;
-  private final AdminMockDataStore dataStore;
+
+  private int currentPage;
+  private int totalPages;
+  private int requestSeq;
+  private final JButton prevPageBtn = ChatTheme.createSecondaryButton("< Prev");
+  private final JButton nextPageBtn = ChatTheme.createSecondaryButton("Next >");
+  private final JLabel pageLabel = new JLabel("Page 0 / 0");
 
   private final JTextField nameSearchField =
       ChatTheme.createSearchField("Filter by full name or username...", 15);
@@ -116,7 +120,6 @@ public final class FriendStatsPanel extends JPanel {
             .disable(DeserializationFeature.ADJUST_DATES_TO_CONTEXT_TIME_ZONE)
             .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
             .build();
-    this.dataStore = AdminMockDataStore.getInstance();
 
     setLayout(new BorderLayout(0, 14));
     setBackground(ChatTheme.CANVAS_BG);
@@ -131,8 +134,33 @@ public final class FriendStatsPanel extends JPanel {
     add(buildFooterBar(), BorderLayout.SOUTH);
 
     wireEvents();
-    dataStore.addChangeListener(() -> applyFiltersAndRefresh(false));
     applyFiltersAndRefresh(false);
+  }
+
+  JTable getFriendStatsTable() {
+    return friendStatsTable;
+  }
+
+  JLabel getFooterSummaryLabel() {
+    return footerSummaryLabel;
+  }
+
+  JLabel getPageLabel() {
+    return pageLabel;
+  }
+
+  JButton getNextPageButton() {
+    return nextPageBtn;
+  }
+
+  JButton getPrevPageButton() {
+    return prevPageBtn;
+  }
+
+  private void updatePaginationControls() {
+    pageLabel.setText("Page " + (totalPages == 0 ? 0 : currentPage + 1) + " / " + totalPages);
+    prevPageBtn.setEnabled(currentPage > 0);
+    nextPageBtn.setEnabled(currentPage + 1 < totalPages);
   }
 
   private JPanel buildKpiSummaryRow() {
@@ -150,13 +178,13 @@ public final class FriendStatsPanel extends JPanel {
             "AVG DIRECT FRIENDS",
             avgDirectFriendsValueLabel,
             new Color(0x0D9488),
-            "Mean direct friends per matched account"));
+            "Mean direct friends of the accounts on this page"));
     row.add(
         createStatCard(
             "MAX EXTENDED REACH",
             maxExtendedReachValueLabel,
             new Color(0x7C3AED),
-            "Highest 2nd-degree friend network size in the cohort"));
+            "Highest 2nd-degree friend network size on this page"));
 
     return row;
   }
@@ -238,12 +266,11 @@ public final class FriendStatsPanel extends JPanel {
     AdminUIComponents.styleTable(friendStatsTable);
     friendStatsTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
     friendStatsTable.getColumnModel().getColumn(0).setPreferredWidth(120);
-    friendStatsTable.getColumnModel().getColumn(1).setPreferredWidth(140);
-    friendStatsTable.getColumnModel().getColumn(2).setPreferredWidth(170);
-    friendStatsTable.getColumnModel().getColumn(3).setPreferredWidth(135);
-    friendStatsTable.getColumnModel().getColumn(4).setPreferredWidth(130);
-    friendStatsTable.getColumnModel().getColumn(5).setPreferredWidth(160);
-    friendStatsTable.getColumnModel().getColumn(6).setPreferredWidth(95);
+    friendStatsTable.getColumnModel().getColumn(1).setPreferredWidth(170);
+    friendStatsTable.getColumnModel().getColumn(2).setPreferredWidth(135);
+    friendStatsTable.getColumnModel().getColumn(3).setPreferredWidth(130);
+    friendStatsTable.getColumnModel().getColumn(4).setPreferredWidth(160);
+    friendStatsTable.getColumnModel().getColumn(5).setPreferredWidth(95);
 
     DefaultTableCellRenderer metricRenderer =
         new DefaultTableCellRenderer() {
@@ -263,16 +290,16 @@ public final class FriendStatsPanel extends JPanel {
             cell.setFont(ChatTheme.FONT_BODY_BOLD);
             if (!isSelected) {
               cell.setForeground(
-                  column == 4 ? ChatTheme.PRIMARY : new Color(0x4F46E5));
+                  column == 3 ? ChatTheme.PRIMARY : new Color(0x4F46E5));
             }
             return cell;
           }
         };
+    friendStatsTable.getColumnModel().getColumn(3).setCellRenderer(metricRenderer);
     friendStatsTable.getColumnModel().getColumn(4).setCellRenderer(metricRenderer);
-    friendStatsTable.getColumnModel().getColumn(5).setCellRenderer(metricRenderer);
     friendStatsTable
         .getColumnModel()
-        .getColumn(6)
+        .getColumn(5)
         .setCellRenderer(AdminUIComponents.createStatusBadgeRenderer());
 
     card.add(AdminUIComponents.wrapTableInScrollPane(friendStatsTable), BorderLayout.CENTER);
@@ -292,6 +319,30 @@ public final class FriendStatsPanel extends JPanel {
     footerSummaryLabel.setForeground(ChatTheme.TEXT_PRIMARY);
 
     bar.add(footerSummaryLabel, BorderLayout.CENTER);
+
+    JPanel pager = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+    pager.setOpaque(false);
+    pageLabel.setFont(ChatTheme.FONT_SMALL);
+    pageLabel.setForeground(ChatTheme.TEXT_SECONDARY);
+    prevPageBtn.addActionListener(
+        e -> {
+          if (currentPage > 0) {
+            currentPage--;
+            loadStatistics(false);
+          }
+        });
+    nextPageBtn.addActionListener(
+        e -> {
+          if (currentPage + 1 < totalPages) {
+            currentPage++;
+            loadStatistics(false);
+          }
+        });
+    pager.add(prevPageBtn);
+    pager.add(pageLabel);
+    pager.add(nextPageBtn);
+    bar.add(pager, BorderLayout.EAST);
+    updatePaginationControls();
     return bar;
   }
 
@@ -331,7 +382,13 @@ public final class FriendStatsPanel extends JPanel {
     sortCombo.addActionListener(e -> applyFiltersAndRefresh(false));
   }
 
+  /** Filters or sorting changed: start again from the first page. */
   private void applyFiltersAndRefresh(boolean showValidationAlert) {
+    currentPage = 0;
+    loadStatistics(showValidationAlert);
+  }
+
+  private void loadStatistics(boolean showValidationAlert) {
     int opIdx = operatorCombo.getSelectedIndex();
     Integer threshold = null;
 
@@ -375,67 +432,92 @@ public final class FriendStatsPanel extends JPanel {
         nameSearchField.getText() == null ? "" : nameSearchField.getText().trim();
     int sortIdx = sortCombo.getSelectedIndex();
 
-    if (socketClient != null && socketClient.isConnected()) {
-      NumericFilter directFriendsFilter = null;
-      if (opIdx > 0 && threshold != null) {
-        ComparisonOperator op =
-            switch (opIdx) {
-              case 1 -> ComparisonOperator.EQ;
-              case 2 -> ComparisonOperator.GT;
-              case 3 -> ComparisonOperator.LT;
-              default -> ComparisonOperator.EQ;
-            };
-        directFriendsFilter = new NumericFilter(op, threshold);
-      }
-
-      SortSpec sortSpec =
-          switch (sortIdx) {
-            case 1 -> new SortSpec("name", SortDirection.DESC);
-            case 2 -> new SortSpec("createdAt", SortDirection.DESC);
-            case 3 -> new SortSpec("createdAt", SortDirection.ASC);
-            default -> new SortSpec("name", SortDirection.ASC);
-          };
-
-      FriendStatisticsRequest req =
-          new FriendStatisticsRequest(
-              query.isEmpty() ? null : query,
-              directFriendsFilter,
-              null,
-              sortSpec,
-              new PageRequest(0, 100));
-
-      socketClient
-          .sendAsync(ActionType.ADMIN_GET_FRIEND_STATISTICS, req)
-          .orTimeout(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-          .whenComplete(
-              (response, ex) ->
-                  SwingUtilities.invokeLater(
-                      () -> {
-                        if (ex != null) {
-                          footerSummaryLabel.setText("Error loading statistics: " + ex.getMessage());
-                          return;
-                        }
-                        if (response == null || !response.success() || response.data() == null) {
-                          String msg = response != null ? response.message() : "Unknown error";
-                          footerSummaryLabel.setText("Server error: " + msg);
-                          return;
-                        }
-                        try {
-                          PageResult<FriendStatistic> page =
-                              mapper.convertValue(
-                                  response.data(),
-                                  new TypeReference<PageResult<FriendStatistic>>() {});
-                          renderLiveStatistics(page);
-                        } catch (Exception parseEx) {
-                          footerSummaryLabel.setText("Data parsing error");
-                        }
-                      }));
-    } else {
-      renderMockStatistics(query, opIdx, threshold, sortIdx);
+    if (socketClient == null || !socketClient.isConnected()) {
+      showNotConnected();
+      return;
     }
+
+    NumericFilter directFriendsFilter = null;
+    if (opIdx > 0 && threshold != null) {
+      ComparisonOperator op =
+          switch (opIdx) {
+            case 1 -> ComparisonOperator.EQ;
+            case 2 -> ComparisonOperator.GT;
+            case 3 -> ComparisonOperator.LT;
+            default -> ComparisonOperator.EQ;
+          };
+      directFriendsFilter = new NumericFilter(op, threshold);
+    }
+
+    SortSpec sortSpec =
+        switch (sortIdx) {
+          case 1 -> new SortSpec("name", SortDirection.DESC);
+          case 2 -> new SortSpec("createdAt", SortDirection.DESC);
+          case 3 -> new SortSpec("createdAt", SortDirection.ASC);
+          default -> new SortSpec("name", SortDirection.ASC);
+        };
+
+    FriendStatisticsRequest req =
+        new FriendStatisticsRequest(
+            query.isEmpty() ? null : query,
+            directFriendsFilter,
+            null,
+            sortSpec,
+            new PageRequest(currentPage, PAGE_SIZE));
+    int seq = ++requestSeq; // a late response to an older request is ignored
+
+    socketClient
+        .sendAsync(ActionType.ADMIN_GET_FRIEND_STATISTICS, req)
+        .orTimeout(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .whenComplete(
+            (response, ex) ->
+                SwingUtilities.invokeLater(
+                    () -> {
+                      if (seq != requestSeq) {
+                        return;
+                      }
+                      if (ex != null) {
+                        footerSummaryLabel.setText("Error loading statistics: " + ex.getMessage());
+                        return;
+                      }
+                      if (response == null || !response.success() || response.data() == null) {
+                        String msg = response != null ? response.message() : "Unknown error";
+                        footerSummaryLabel.setText("Server error: " + msg);
+                        return;
+                      }
+                      try {
+                        PageResult<FriendStatistic> page =
+                            mapper.convertValue(
+                                response.data(),
+                                new TypeReference<PageResult<FriendStatistic>>() {});
+                        renderLiveStatistics(page);
+                      } catch (Exception parseEx) {
+                        footerSummaryLabel.setText("Data parsing error");
+                      }
+                    }));
+  }
+
+  /** Shows an empty table and a message; no sample statistics are shown in place of real ones. */
+  private void showNotConnected() {
+    tableModel.setRowCount(0);
+    currentPage = 0;
+    totalPages = 0;
+    updatePaginationControls();
+    matchedUsersValueLabel.setText("0 users");
+    avgDirectFriendsValueLabel.setText("0.0 friends");
+    maxExtendedReachValueLabel.setText("0 connections");
+    footerSummaryLabel.setText(NOT_CONNECTED_MESSAGE);
   }
 
   private void renderLiveStatistics(PageResult<FriendStatistic> page) {
+    totalPages = page.totalPages();
+    if (currentPage > 0 && currentPage >= totalPages) {
+      // The last page became empty since it was loaded; show the new last page.
+      currentPage = Math.max(0, totalPages - 1);
+      loadStatistics(false);
+      return;
+    }
+    updatePaginationControls();
     tableModel.setRowCount(0);
     int totalDirect = 0;
     int maxSecondDegree = 0;
@@ -457,7 +539,6 @@ public final class FriendStatsPanel extends JPanel {
           new Object[] {
             "@" + stat.user().username(),
             stat.user().fullName(),
-            "—",
             createdStr,
             stat.directFriendCount() + " friends",
             stat.friendsOfFriendsCount() + " network reach",
@@ -474,82 +555,6 @@ public final class FriendStatsPanel extends JPanel {
             + items.size()
             + " of "
             + page.totalItems()
-            + " accounts   |   Total Direct Friend Links: "
-            + totalDirect);
-
-    if (tableModel.getRowCount() > 0) {
-      friendStatsTable.setRowSelectionInterval(0, 0);
-    }
-  }
-
-  private void renderMockStatistics(
-      String query, int opIdx, Integer threshold, int sortIdx) {
-    List<AdminUser> allUsers = dataStore.getUsers();
-    List<AdminUser> filtered = new ArrayList<>();
-    String q = query == null ? "" : query.toLowerCase();
-
-    for (AdminUser user : allUsers) {
-      if (!q.isEmpty()
-          && !user.getFullName().toLowerCase().contains(q)
-          && !user.getUsername().toLowerCase().contains(q)) {
-        continue;
-      }
-      if (opIdx > 0 && threshold != null) {
-        int direct = user.getDirectFriendCount();
-        boolean matches =
-            switch (opIdx) {
-              case 1 -> direct == threshold;
-              case 2 -> direct > threshold;
-              case 3 -> direct < threshold;
-              default -> true;
-            };
-        if (!matches) {
-          continue;
-        }
-      }
-      filtered.add(user);
-    }
-
-    Comparator<AdminUser> comparator =
-        switch (sortIdx) {
-          case 1 ->
-              Comparator.comparing((AdminUser u) -> u.getFullName().toLowerCase()).reversed();
-          case 2 -> Comparator.comparing(AdminUser::getCreatedAt).reversed();
-          case 3 -> Comparator.comparing(AdminUser::getCreatedAt);
-          default -> Comparator.comparing(u -> u.getFullName().toLowerCase());
-        };
-    filtered.sort(comparator);
-
-    tableModel.setRowCount(0);
-    int totalDirect = 0;
-    int maxSecondDegree = 0;
-
-    for (AdminUser user : filtered) {
-      totalDirect += user.getDirectFriendCount();
-      if (user.getFriendsOfFriendsCount() > maxSecondDegree) {
-        maxSecondDegree = user.getFriendsOfFriendsCount();
-      }
-      tableModel.addRow(
-          new Object[] {
-            "@" + user.getUsername(),
-            user.getFullName(),
-            user.getEmail(),
-            user.getCreatedAt().format(ChatTheme.DATETIME_FMT),
-            user.getDirectFriendCount() + " friends",
-            user.getFriendsOfFriendsCount() + " network reach",
-            user.getStatusText()
-          });
-    }
-
-    double avgDirect = filtered.isEmpty() ? 0.0 : (double) totalDirect / filtered.size();
-    matchedUsersValueLabel.setText(filtered.size() + " users");
-    avgDirectFriendsValueLabel.setText(String.format("%.1f friends", avgDirect));
-    maxExtendedReachValueLabel.setText(maxSecondDegree + " connections");
-    footerSummaryLabel.setText(
-        "Showing "
-            + filtered.size()
-            + " of "
-            + allUsers.size()
             + " accounts   |   Total Direct Friend Links: "
             + totalDirect);
 

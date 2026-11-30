@@ -10,6 +10,7 @@ import com.chat.common.dto.statistics.FriendStatistic;
 import com.chat.common.dto.user.UserSummary;
 import com.chat.common.enums.AccountStatus;
 import com.chat.common.enums.PresenceStatus;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
@@ -23,6 +24,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import javax.swing.SwingUtilities;
@@ -50,29 +52,76 @@ class FriendStatsPanelTest {
   }
 
   @Test
-  void rendersFallbackDataWhenDisconnected() throws Exception {
+  void showsNoSampleStatisticsWhenDisconnected() throws Exception {
     FriendStatsPanel panel = onEdt(() -> new FriendStatsPanel((SocketClient) null));
-    assertNotNull(panel);
+
+    assertEquals(0, onEdt(() -> panel.getFriendStatsTable().getRowCount()));
+    assertTrue(onEdt(() -> panel.getFooterSummaryLabel().getText()).contains("Not connected"));
+    assertFalse(onEdt(() -> panel.getNextPageButton().isEnabled()));
   }
 
   @Test
   void loadsAndRendersFriendStatisticsFromLiveSocket() throws Exception {
-    startServer(
-        req -> {
-          UserSummary summary =
-              new UserSummary(101L, "alice", "Alice Wonder", AccountStatus.ACTIVE, PresenceStatus.OFFLINE);
-          FriendStatistic stat =
-              new FriendStatistic(summary, OffsetDateTime.now(), 7, 24);
-          PageResult<FriendStatistic> page =
-              new PageResult<>(List.of(stat), 0, 100, 1, 1);
-          return new ResponseEnvelope(
-              req.requestId(), true, mapper.valueToTree(page), null, null);
-        });
+    startServer(req -> page(req, 0, 1, 1, stat(101L, "alice", 7, 24)));
 
     FriendStatsPanel panel = onEdt(() -> new FriendStatsPanel(socketClient));
 
-    waitFor(() -> panel.getComponentCount() > 0);
-    assertNotNull(panel);
+    waitFor(() -> rowCount(panel) == 1);
+    assertEquals("@alice", onEdt(() -> panel.getFriendStatsTable().getValueAt(0, 0)));
+    assertEquals("7 friends", onEdt(() -> panel.getFriendStatsTable().getValueAt(0, 3)));
+    assertEquals("24 network reach", onEdt(() -> panel.getFriendStatsTable().getValueAt(0, 4)));
+    assertEquals("Page 1 / 1", onEdt(() -> panel.getPageLabel().getText()));
+  }
+
+  @Test
+  void requestsTheNextPageWithTheSameFilters() throws Exception {
+    List<JsonNode> requests = new CopyOnWriteArrayList<>();
+    startServer(
+        req -> {
+          requests.add(req.data());
+          int pageNo = req.data().path("page").path("page").asInt();
+          return page(req, pageNo, 2, 21, stat(300L + pageNo, "user" + pageNo, pageNo, 0));
+        });
+
+    FriendStatsPanel panel = onEdt(() -> new FriendStatsPanel(socketClient));
+    waitFor(() -> "Page 1 / 2".equals(label(panel)));
+    assertFalse(onEdt(() -> panel.getPrevPageButton().isEnabled()));
+
+    onEdt(
+        () -> {
+          panel.getNextPageButton().doClick();
+          return null;
+        });
+
+    waitFor(() -> "Page 2 / 2".equals(label(panel)));
+    assertEquals("@user1", onEdt(() -> panel.getFriendStatsTable().getValueAt(0, 0)));
+    assertFalse(onEdt(() -> panel.getNextPageButton().isEnabled()));
+    JsonNode second = requests.get(requests.size() - 1);
+    assertEquals(1, second.path("page").path("page").asInt());
+    assertEquals(FriendStatsPanel.PAGE_SIZE, second.path("page").path("size").asInt());
+    assertEquals("name", second.path("sort").path("field").asText());
+  }
+
+  private ResponseEnvelope page(
+      RequestEnvelope req, int page, int totalPages, long totalItems, FriendStatistic stat) {
+    PageResult<FriendStatistic> result =
+        new PageResult<>(List.of(stat), page, FriendStatsPanel.PAGE_SIZE, totalItems, totalPages);
+    return new ResponseEnvelope(req.requestId(), true, mapper.valueToTree(result), null, null);
+  }
+
+  private static FriendStatistic stat(long id, String username, int direct, int second) {
+    UserSummary summary =
+        new UserSummary(id, username, "Name " + id, AccountStatus.ACTIVE, PresenceStatus.OFFLINE);
+    return new FriendStatistic(summary, OffsetDateTime.now(), direct, second);
+  }
+
+  // waitFor evaluates its condition on the EDT, so these read the components directly.
+  private static int rowCount(FriendStatsPanel panel) {
+    return panel.getFriendStatsTable().getRowCount();
+  }
+
+  private static String label(FriendStatsPanel panel) {
+    return panel.getPageLabel().getText();
   }
 
   private void startServer(Function<RequestEnvelope, ResponseEnvelope> responder) throws Exception {

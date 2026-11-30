@@ -37,8 +37,8 @@ public class FriendshipRepository {
           + " UNION ALL SELECT user_high_id, user_low_id FROM friendships)";
 
   /**
-   * Per-user direct friend count and distinct friends-of-friends count. Friends of friends exclude
-   * the user and the user's direct friends.
+   * Per-user direct friend count and distinct friends-of-friends count for USER accounts (ADMIN
+   * accounts are not listed). Friends of friends exclude the user and the user's direct friends.
    */
   private static final String STATISTICS =
       "WITH "
@@ -52,7 +52,8 @@ public class FriendshipRepository {
           + ", s AS (SELECT u.user_id, u.username, u.full_name, u.account_status, u.created_at,"
           + " coalesce(d.total, 0) AS direct_friends, coalesce(f.total, 0) AS friends_of_friends"
           + " FROM users u LEFT JOIN direct d ON d.user_id = u.user_id"
-          + " LEFT JOIN second f ON f.user_id = u.user_id)";
+          + " LEFT JOIN second f ON f.user_id = u.user_id"
+          + " WHERE u.role = 'user')";
 
   private static final RowMapper<FriendStatisticRow> STATISTIC =
       (rs, n) ->
