@@ -66,10 +66,12 @@ There are two configuration files in `release`, created by `./scripts/package.ps
 
 | File | Read by | Contains |
 |---|---|---|
-| `server.properties` | `server.jar` | PostgreSQL connection (`POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`) and `CHAT_SERVER_PORT` |
+| `server.properties` | `server.jar` | PostgreSQL connection (`POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`), `CHAT_SERVER_PORT`, and optional SMTP (`spring.mail.*`) for password recovery |
 | `client.properties` | `admin.jar`, `user.jar` | `chat.server.host`, `chat.server.port` only; clients never receive database settings |
 
 To run the packaged jars, edit only `release/server.properties`. Existing files in `release` are preserved when packaging again.
+
+SMTP is optional: without `spring.mail.host` the server still starts and every other feature works; only "forgot password" returns an error and leaves the password unchanged. To enable it, uncomment the `spring.mail.*` lines in `server.properties` (or `.env` for developers) and fill in your SMTP account. Never commit SMTP credentials.
 
 ### Developer setup: edit only `.env`
 

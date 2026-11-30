@@ -2054,3 +2054,17 @@ Kept: `common` DTOs and protocol, the database schema, the counting query, locke
 Rejected: Running `mvn spotless:apply` (`FriendStatsPanel` already failed `spotless:check` on `dev`); excluding admin friendships from the counts (the issue only asks to hide ADMIN rows); committing or pushing.
 
 By hand: Root `mvn -B verify` passed with PostgreSQL running (common 67, admin-client 39 with 1 skipped, user-client 69, server 178 with none skipped). A live `server.jar` passed 13/13 checks against an independent count from the `friendships` table, using nine temporary friendships (two with `admin_dev`) that were removed afterwards: no ADMIN rows, every USER row matches, the hand-checked users have 4/3 and 3/3, and `=`, `<`, `>` on direct friends and `>` on friends of friends return exactly the expected users. Before the fix the same run showed `admin_dev` and `admin_demo` in the results. The Swing screen was not driven by hand; final review remains with the developers.
+
+## 2026-11-30 — U3: server starts without SMTP configuration
+
+Tool: Claude Code (Claude Opus 5.5).
+
+Asked for: Review U3 (password recovery) on `dev`, then fix the startup failure found in review, directly on `dev`.
+
+Changed: `SmtpPasswordResetEmailSender` now resolves `JavaMailSender` through `ObjectProvider`, so the server starts when `spring.mail.host` is absent (Spring Boot only creates the mail bean when it is set). Without SMTP, `REQUEST_PASSWORD_RESET` for a registered email throws inside the existing transaction, so the password is rolled back and the client gets an error; unknown emails still return the same empty success. Added commented `spring.mail.*` placeholders (no real values) to `config/server.properties.example` and `.env.example`, a README note that SMTP is optional, and `SmtpPasswordResetEmailSenderTest`.
+
+Kept: `PasswordRecoveryHandler`, `common` DTOs/actions, the database schema, and the non-enumerating response. No credentials were added; local `.env` was not touched.
+
+Rejected: Requiring every developer and the release package to hold real SMTP credentials; committing or pushing.
+
+By hand: `mvn -pl server -am verify` passed with PostgreSQL running (server 181 tests, none skipped). Before the fix, `server.jar` without SMTP stopped with "JavaMailSender ... could not be found". After the fix, a live `server.jar` with only database settings started, a reset for a temporary registered account returned `INTERNAL_ERROR` and the old password still signed in (rollback), and an unknown email returned success; the temporary account was deleted afterwards. Spotless check passed for the two changed Java files. 

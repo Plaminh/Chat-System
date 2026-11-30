@@ -7,3 +7,17 @@ POSTGRES_DB=chat_system
 POSTGRES_USER=chat_app
 POSTGRES_PASSWORD=change-me
 CHAT_SERVER_PORT=5050
+
+# Optional SMTP settings for "forgot password" (a random password is emailed to the user).
+# Without them the server still starts; only password recovery reports an error.
+# Uncomment and fill in to enable. Never commit the real SMTP password.
+#spring.mail.host=smtp.example.com
+#spring.mail.port=587
+#spring.mail.username=sender@example.com
+#spring.mail.password=change-me
+#spring.mail.properties.mail.smtp.auth=true
+#spring.mail.properties.mail.smtp.starttls.enable=true
+#spring.mail.properties.mail.smtp.starttls.required=true
+#spring.mail.properties.mail.smtp.connectiontimeout=10000
+#spring.mail.properties.mail.smtp.timeout=10000
+#spring.mail.properties.mail.smtp.writetimeout=10000
