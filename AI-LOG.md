@@ -1935,3 +1935,44 @@ Kept: All other branch changes, which merged automatically, including the new se
 Rejected: Rewriting the branch commits; pushing before the developer reviews the merge.
 
 By hand: The branch's earlier merge of `dev` (`180586c`) used an outdated local `dev`, so 39 `dev` commits were missing and five files conflicted. Root `mvn -B verify` passed without PostgreSQL running (common 67, admin-client 32 with 1 skipped, user-client 69, server 146 with 48 skipped). `mvn spotless:check` reports formatting violations that already exist on `dev`. The branch has no AI-LOG entry for U8 and U9 (`fc6230f`). The merged screens were not driven by hand; final review remains with the developers.
+
+## 2026-11-30 — Implement Issue A1: User Directory & Management (Requirement 1.2.1)
+
+Tool: Antigravity AI Assistant.
+
+Asked for: Implement Issue A1 Quản lý danh sách người dùng (Requirement 1.2.1) following the Spec-Kit workflow on branch `feature/admin-client-v2-a1`. Test thoroughly all operations and verify database mutations. Clean up temporary test files.
+
+Changed:
+- Spec-Kit artifacts: created `spec.md`, `plan.md`, `tasks.md` under `specs/006-admin-client-v2/admin-user-management/` and updated `.specify/feature.json`.
+- Server Handlers (`server/src/main/java/com/chat/server/handler/impl/`):
+  - `AdminCreateUserHandler.java`: handles `ADMIN_CREATE_USER`, validates fields, enforces unique username/email, hashes password with BCrypt, inserts into `users`, and returns `AdminUserInfo`.
+  - `AdminUpdateUserHandler.java`: handles `ADMIN_UPDATE_USER`, checks user existence, validates non-duplicate email, updates profile and role.
+  - `AdminDeleteUserHandler.java`: handles `ADMIN_DELETE_USER`, performs soft deletion (`deleted_at = NOW()`, status `DELETED`), terminates active session via `OnlineSessionRegistry`.
+  - `AdminSetAccountStatusHandler.java`: handles `ADMIN_SET_ACCOUNT_STATUS`, updates status between `ACTIVE` and `LOCKED`, disconnects active session on lock, rejects modifications on deleted accounts.
+  - `AdminResetPasswordHandler.java`: handles `ADMIN_RESET_PASSWORD`, validates minimum 6 chars, hashes new password with BCrypt and persists it.
+- `OnlineSessionRegistry`: added `disconnectUser(long userId)` to close connections for suspended or deleted accounts.
+- Admin Client (`UserManagementPanel.java`): wired to `SocketClient` with 5-second timeout, asynchronous dispatch, and UI updates on Swing EDT; connected live requests for `ADMIN_LIST_USERS`, `ADMIN_CREATE_USER`, `ADMIN_UPDATE_USER`, `ADMIN_SET_ACCOUNT_STATUS`, `ADMIN_RESET_PASSWORD`, and `ADMIN_DELETE_USER`; falls back gracefully to local store when disconnected.
+- Unit Tests:
+  - Added `AdminCreateUserHandlerTest`, `AdminUpdateUserHandlerTest`, `AdminDeleteUserHandlerTest`, `AdminSetAccountStatusHandlerTest`, `AdminResetPasswordHandlerTest` in `server`.
+  - Added `UserManagementPanelTest` in `admin-client`.
+  - Updated `AuthHandlerTestSupport.StubUserRepository` to support mutable mock storage for user lifecycle tests.
+- Verification: created and executed a full end-to-end lifecycle verification test (`AdminUserManagementFullFlowTest`) covering all 8 states (create, list, update, lock, unlock, reset password, soft delete, conflict guard on deleted accounts), confirming exact field mutations, and then removed the temporary test file.
+
+Kept: Existing repository queries, database schema, common DTO contracts, and client theme styling.
+
+Rejected: Running `mvn spotless:apply` across unrelated files.
+
+## 2026-11-30 — Merge A1 admin user management into dev (feature/admin-client-v2-a1)
+
+Tool: Claude Code (Claude Opus 5.5).
+
+Asked for: Merge Triết's `origin/feature/admin-client-v2-a1` into `dev` before A7, report conflicts, and leave the commit and push to the developer.
+
+Changed:
+- `AI-LOG.md`: the only conflict. Both sides appended entries after the 2026-11-29 review fixes for A5, A6 and A9; kept the `dev` entries (merge of 2026-11-28 through the U2–U9 merge) followed by the branch's A1 entry, both unchanged.
+
+Kept: All other A1 changes, which merged automatically: the five `Admin*UserHandler` / `AdminSetAccountStatusHandler` / `AdminResetPasswordHandler` classes and their tests, `OnlineSessionRegistry.disconnectUser`, `AuthHandlerTestSupport`, `UserManagementPanel` and its test, and the A1 spec-kit files.
+
+Rejected: Committing or pushing; merging A7 in the same step.
+
+By hand: Root `mvn -B verify` passed without PostgreSQL running (common 67, admin-client 34 with 1 skipped, user-client 69, server 168 with 48 skipped). The PostgreSQL integration tests and the Admin Console screens were not run; final review remains with the developers.

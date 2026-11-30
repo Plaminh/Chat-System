@@ -84,6 +84,18 @@ public class OnlineSessionRegistry {
         return connections != null && !connections.isEmpty();
     }
 
+    public void disconnectUser(long userId) {
+        Set<ClientConnection> connections = activeUserSessions.remove(userId);
+        if (connections != null) {
+            for (ClientConnection conn : connections) {
+                try {
+                    conn.close();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
     public Set<Long> getOnlineUserIds() {
         return Collections.unmodifiableSet(activeUserSessions.keySet());
     }
