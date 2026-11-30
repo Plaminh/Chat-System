@@ -1862,3 +1862,33 @@ Changed:
 Kept: Existing repository queries, database schema, common DTO contracts, and client theme styling.
 
 Rejected: Running `mvn spotless:apply` across unrelated files.
+
+
+## 2026-11-30 — Implement Issue A7: Friend Network Statistics (Requirement 1.2.7)
+
+Tool: Antigravity AI Assistant.
+
+Asked for: Implement Issue A7 Thống kê số lượng bạn bè (Requirement 1.2.7) following the Spec-Kit workflow on branch `feature/admin-client-v2-a7`. Test all functionality thoroughly.
+
+Changed:
+- Spec-Kit artifacts: created `spec.md`, `plan.md`, `tasks.md` under `specs/006-admin-client-v2/admin-friend-statistics/` and updated `.specify/feature.json`.
+- Server Handler (`server/src/main/java/com/chat/server/handler/impl/AdminGetFriendStatisticsHandler.java`):
+  - Handles `ADMIN_GET_FRIEND_STATISTICS`.
+  - Enforces `ADMIN` role permission guard.
+  - Validates sort fields (`name`, `createdAt`).
+  - Calls `FriendshipRepository.findStatistics(...)` passing username/name filters, direct friends numeric filters, and friends-of-friends numeric filters.
+  - Queries `OnlineSessionRegistry` for real-time presence indicators.
+  - Maps to `FriendStatistic` DTO and returns standard `ResponseEnvelope`.
+- Admin Client (`admin-client/src/main/java/com/chat/admin/view/FriendStatsPanel.java`):
+  - Connected `FriendStatsPanel` to `SocketClient` with 5-second asynchronous timeout and Swing EDT safety.
+  - Integrated username/fullname search filter, direct friends numeric comparison (`=`, `>`, `<`), friends-of-friends numeric comparison (`=`, `>`, `<`), and column sorting.
+  - Displays KPI summary cards and dynamic table rendering.
+  - Falls back to local/mock store gracefully when client is not connected.
+- Tests:
+  - Added `AdminGetFriendStatisticsHandlerTest` in `server` (4/4 tests passed: query verification, admin permission checks, numeric operator validation).
+  - Added `FriendStatsPanelTest` in `admin-client` (2/2 tests passed: disconnected fallback rendering, live socket response parsing and table population).
+
+Kept: Existing `FriendshipRepository` queries (CTE counting direct and secondary network degrees), `ComparisonOperator` mappings, and Java 25 compatibility.
+
+Rejected: Running `mvn spotless:apply` across unrelated files.
+
