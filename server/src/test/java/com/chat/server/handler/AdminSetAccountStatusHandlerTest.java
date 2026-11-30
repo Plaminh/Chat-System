@@ -2,19 +2,26 @@ package com.chat.server.handler;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.chat.common.dto.EventEnvelope;
 import com.chat.common.dto.RequestEnvelope;
 import com.chat.common.dto.ResponseEnvelope;
 import com.chat.common.dto.admin.AccountStatusUpdate;
 import com.chat.common.dto.admin.AdminUserInfo;
+import com.chat.common.dto.event.AccountStatusEvent;
 import com.chat.common.enums.AccountStatus;
 import com.chat.common.enums.ActionType;
 import com.chat.common.enums.ErrorCode;
+import com.chat.common.enums.MessageType;
 import com.chat.common.enums.UserRole;
 import com.chat.server.handler.impl.AdminSetAccountStatusHandler;
 import com.chat.server.model.User;
 import com.chat.server.session.OnlineSessionRegistry;
 import com.chat.server.session.SessionContext;
+import com.chat.server.socket.ClientConnection;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.BufferedWriter;
+import java.io.StringWriter;
+import java.net.Socket;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -58,6 +65,57 @@ class AdminSetAccountStatusHandlerTest {
     User updated = userRepository.findById(30L).orElseThrow();
     assertEquals(AccountStatus.LOCKED, updated.accountStatus());
     assertNotNull(updated.lockedAt());
+  }
+
+  @Test
+  void lockingAnOnlineUserSendsAccountStatusChangedThenDisconnects() throws Exception {
+    User user =
+        AuthHandlerTestSupport.createTestUser(33L, "frank", UserRole.USER, AccountStatus.ACTIVE);
+    userRepository.addUser(user);
+    SessionContext userSession = new SessionContext("conn-frank");
+    userSession.authenticate(33L, "frank", UserRole.USER);
+    StringWriter userOutput = new StringWriter();
+    ClientConnection userConnection =
+        new ClientConnection(new Socket(), new BufferedWriter(userOutput), userSession);
+    sessionRegistry.registerConnection(userConnection);
+    sessionRegistry.bindSession(userSession);
+    assertTrue(sessionRegistry.isUserOnline(33L));
+
+    AccountStatusUpdate payload = new AccountStatusUpdate(33L, AccountStatus.LOCKED);
+    ResponseEnvelope response =
+        handler.handle(
+            new RequestEnvelope(
+                "req-status-5", ActionType.ADMIN_SET_ACCOUNT_STATUS, mapper.valueToTree(payload)),
+            new SessionContext("conn-admin"));
+
+    assertTrue(response.success());
+    EventEnvelope event = mapper.readValue(userOutput.toString().trim(), EventEnvelope.class);
+    assertEquals(MessageType.ACCOUNT_STATUS_CHANGED, event.type());
+    AccountStatusEvent statusEvent = mapper.treeToValue(event.data(), AccountStatusEvent.class);
+    assertEquals(33L, statusEvent.userId());
+    assertEquals(AccountStatus.LOCKED, statusEvent.status());
+    assertFalse(sessionRegistry.isUserOnline(33L));
+  }
+
+  @Test
+  void unlockingDoesNotSendAnEvent() throws Exception {
+    User user =
+        AuthHandlerTestSupport.createTestUser(34L, "gina", UserRole.USER, AccountStatus.LOCKED);
+    userRepository.addUser(user);
+    SessionContext userSession = new SessionContext("conn-gina");
+    userSession.authenticate(34L, "gina", UserRole.USER);
+    StringWriter userOutput = new StringWriter();
+    sessionRegistry.registerConnection(
+        new ClientConnection(new Socket(), new BufferedWriter(userOutput), userSession));
+    sessionRegistry.bindSession(userSession);
+
+    AccountStatusUpdate payload = new AccountStatusUpdate(34L, AccountStatus.ACTIVE);
+    handler.handle(
+        new RequestEnvelope(
+            "req-status-6", ActionType.ADMIN_SET_ACCOUNT_STATUS, mapper.valueToTree(payload)),
+        new SessionContext("conn-admin"));
+
+    assertEquals("", userOutput.toString());
   }
 
   @Test

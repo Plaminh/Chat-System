@@ -1,8 +1,6 @@
 package com.chat.admin.view;
 
 import com.chat.admin.controller.AdminAuthController;
-import com.chat.admin.controller.UserManagementController;
-import com.chat.admin.model.AdminMockDataStore;
 import com.chat.admin.model.AdminUser;
 import com.chat.admin.network.SocketClient;
 import com.chat.common.dto.ResponseEnvelope;
@@ -89,13 +87,19 @@ public final class UserManagementPanel extends JPanel {
   };
 
   private static final long RESPONSE_TIMEOUT_SECONDS = 5;
+  static final int PAGE_SIZE = 20;
+  private static final String NOT_CONNECTED_MESSAGE =
+      "Not connected to the server. Please sign in again.";
 
   private final SocketClient socketClient;
   private final ObjectMapper mapper;
-  private final UserManagementController controller;
-  private final AdminMockDataStore dataStore;
 
   private final List<AdminUser> loadedUsers = new ArrayList<>();
+  private int currentPage;
+  private int totalPages;
+  private final JButton prevPageBtn = ChatTheme.createSecondaryButton("< Prev");
+  private final JButton nextPageBtn = ChatTheme.createSecondaryButton("Next >");
+  private final JLabel pageLabel = new JLabel("Page 0 / 0");
 
   private final JTextField searchField =
       ChatTheme.createSearchField("Search by username, full name, or email...", 18);
@@ -135,8 +139,6 @@ public final class UserManagementPanel extends JPanel {
             .disable(DeserializationFeature.ADJUST_DATES_TO_CONTEXT_TIME_ZONE)
             .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
             .build();
-    this.dataStore = AdminMockDataStore.getInstance();
-    this.controller = new UserManagementController(dataStore);
 
     setLayout(new BorderLayout(0, 14));
     setBackground(ChatTheme.CANVAS_BG);
@@ -146,8 +148,48 @@ public final class UserManagementPanel extends JPanel {
     add(buildBottomActionBar(), BorderLayout.SOUTH);
 
     wireEvents();
-    controller.addDataChangeListener(this::refreshTableData);
     refreshTableData();
+  }
+
+  JTable getUserTable() {
+    return userTable;
+  }
+
+  JLabel getCountSummaryLabel() {
+    return countSummaryLabel;
+  }
+
+  JLabel getPageLabel() {
+    return pageLabel;
+  }
+
+  JButton getNextPageButton() {
+    return nextPageBtn;
+  }
+
+  JButton getPrevPageButton() {
+    return prevPageBtn;
+  }
+
+  private boolean isConnected() {
+    return socketClient != null && socketClient.isConnected();
+  }
+
+  private void showNotConnected(java.awt.Component parent) {
+    JOptionPane.showMessageDialog(
+        parent, NOT_CONNECTED_MESSAGE, "Not Connected", JOptionPane.ERROR_MESSAGE);
+  }
+
+  /** Filters or sorting changed: start again from the first page. */
+  private void reloadFromFirstPage() {
+    currentPage = 0;
+    refreshTableData();
+  }
+
+  private void updatePaginationControls() {
+    pageLabel.setText("Page " + (totalPages == 0 ? 0 : currentPage + 1) + " / " + totalPages);
+    prevPageBtn.setEnabled(currentPage > 0);
+    nextPageBtn.setEnabled(currentPage + 1 < totalPages);
   }
 
   public void setHistoryInspectorCallback(Consumer<AdminUser> callback) {
@@ -175,7 +217,7 @@ public final class UserManagementPanel extends JPanel {
           searchField.setText("");
           statusCombo.setSelectedIndex(0);
           sortCombo.setSelectedIndex(0);
-          refreshTableData();
+          reloadFromFirstPage();
         });
 
     JButton addUserBtn = ChatTheme.createPrimaryButton("+ Add New User");
@@ -220,6 +262,30 @@ public final class UserManagementPanel extends JPanel {
     countSummaryLabel.setFont(ChatTheme.FONT_SMALL);
     countSummaryLabel.setForeground(ChatTheme.TEXT_SECONDARY);
     tableFooter.add(countSummaryLabel, BorderLayout.WEST);
+
+    JPanel pager = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+    pager.setOpaque(false);
+    pageLabel.setFont(ChatTheme.FONT_SMALL);
+    pageLabel.setForeground(ChatTheme.TEXT_SECONDARY);
+    prevPageBtn.addActionListener(
+        e -> {
+          if (currentPage > 0) {
+            currentPage--;
+            refreshTableData();
+          }
+        });
+    nextPageBtn.addActionListener(
+        e -> {
+          if (currentPage + 1 < totalPages) {
+            currentPage++;
+            refreshTableData();
+          }
+        });
+    pager.add(prevPageBtn);
+    pager.add(pageLabel);
+    pager.add(nextPageBtn);
+    tableFooter.add(pager, BorderLayout.EAST);
+    updatePaginationControls();
 
     card.add(tableFooter, BorderLayout.SOUTH);
     return card;
@@ -270,22 +336,22 @@ public final class UserManagementPanel extends JPanel {
             new DocumentListener() {
               @Override
               public void insertUpdate(DocumentEvent e) {
-                refreshTableData();
+                reloadFromFirstPage();
               }
 
               @Override
               public void removeUpdate(DocumentEvent e) {
-                refreshTableData();
+                reloadFromFirstPage();
               }
 
               @Override
               public void changedUpdate(DocumentEvent e) {
-                refreshTableData();
+                reloadFromFirstPage();
               }
             });
 
-    statusCombo.addActionListener(e -> refreshTableData());
-    sortCombo.addActionListener(e -> refreshTableData());
+    statusCombo.addActionListener(e -> reloadFromFirstPage());
+    sortCombo.addActionListener(e -> reloadFromFirstPage());
 
     userTable
         .getSelectionModel()
@@ -355,67 +421,84 @@ public final class UserManagementPanel extends JPanel {
     String statusFilter = (String) statusCombo.getSelectedItem();
     int sortIdx = sortCombo.getSelectedIndex();
 
-    if (socketClient != null && socketClient.isConnected()) {
-      AccountStatus status = null;
-      if ("Active".equalsIgnoreCase(statusFilter)) {
-        status = AccountStatus.ACTIVE;
-      } else if ("Locked".equalsIgnoreCase(statusFilter)) {
-        status = AccountStatus.LOCKED;
-      }
-
-      SortSpec sortSpec =
-          switch (sortIdx) {
-            case 1 -> new SortSpec("createdAt", SortDirection.ASC);
-            case 2 -> new SortSpec("name", SortDirection.ASC);
-            case 3 -> new SortSpec("name", SortDirection.DESC);
-            default -> new SortSpec("createdAt", SortDirection.DESC);
-          };
-
-      AdminUserFilter filter =
-          new AdminUserFilter(
-              query.isEmpty() ? null : query,
-              status,
-              null,
-              sortSpec,
-              new PageRequest(0, 100));
-
-      socketClient
-          .sendAsync(ActionType.ADMIN_LIST_USERS, filter)
-          .orTimeout(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-          .whenComplete(
-              (response, ex) ->
-                  SwingUtilities.invokeLater(
-                      () -> {
-                        if (ex != null) {
-                          countSummaryLabel.setText("Error loading users: " + ex.getMessage());
-                          return;
-                        }
-                        if (response == null || !response.success() || response.data() == null) {
-                          String msg = response != null ? response.message() : "Unknown error";
-                          countSummaryLabel.setText("Server error: " + msg);
-                          return;
-                        }
-                        try {
-                          PageResult<AdminUserInfo> page =
-                              mapper.convertValue(
-                                  response.data(),
-                                  new TypeReference<PageResult<AdminUserInfo>>() {});
-                          loadedUsers.clear();
-                          if (page.items() != null) {
-                            for (AdminUserInfo info : page.items()) {
-                              loadedUsers.add(toAdminUser(info));
-                            }
-                          }
-                          renderUsersToTable(loadedUsers, page.totalItems(), selectedUsername);
-                        } catch (Exception parseEx) {
-                          countSummaryLabel.setText("Data parsing error");
-                        }
-                      }));
-    } else {
+    if (!isConnected()) {
       loadedUsers.clear();
-      loadedUsers.addAll(controller.filterAndSortUsers(query, statusFilter, sortIdx));
-      renderUsersToTable(loadedUsers, controller.getTotalUserCount(), selectedUsername);
+      tableModel.setRowCount(0);
+      totalPages = 0;
+      currentPage = 0;
+      updatePaginationControls();
+      updateSelectedUserBanner();
+      countSummaryLabel.setText(NOT_CONNECTED_MESSAGE);
+      return;
     }
+
+    AccountStatus status = null;
+    if ("Active".equalsIgnoreCase(statusFilter)) {
+      status = AccountStatus.ACTIVE;
+    } else if ("Locked".equalsIgnoreCase(statusFilter)) {
+      status = AccountStatus.LOCKED;
+    }
+
+    SortSpec sortSpec =
+        switch (sortIdx) {
+          case 1 -> new SortSpec("createdAt", SortDirection.ASC);
+          case 2 -> new SortSpec("name", SortDirection.ASC);
+          case 3 -> new SortSpec("name", SortDirection.DESC);
+          default -> new SortSpec("createdAt", SortDirection.DESC);
+        };
+
+    AdminUserFilter filter =
+        new AdminUserFilter(
+            query.isEmpty() ? null : query,
+            status,
+            null,
+            sortSpec,
+            new PageRequest(currentPage, PAGE_SIZE));
+    int requestedPage = currentPage;
+
+    socketClient
+        .sendAsync(ActionType.ADMIN_LIST_USERS, filter)
+        .orTimeout(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .whenComplete(
+            (response, ex) ->
+                SwingUtilities.invokeLater(
+                    () -> {
+                      if (ex != null) {
+                        countSummaryLabel.setText("Error loading users: " + ex.getMessage());
+                        return;
+                      }
+                      if (response == null || !response.success() || response.data() == null) {
+                        String msg = response != null ? response.message() : "Unknown error";
+                        countSummaryLabel.setText("Server error: " + msg);
+                        return;
+                      }
+                      try {
+                        PageResult<AdminUserInfo> page =
+                            mapper.convertValue(
+                                response.data(),
+                                new TypeReference<PageResult<AdminUserInfo>>() {});
+                        if (requestedPage != currentPage) {
+                          return; // the user moved to another page meanwhile
+                        }
+                        totalPages = page.totalPages();
+                        if (currentPage > 0 && currentPage >= totalPages) {
+                          // The last page became empty, for example after a delete.
+                          currentPage = Math.max(0, totalPages - 1);
+                          refreshTableData();
+                          return;
+                        }
+                        updatePaginationControls();
+                        loadedUsers.clear();
+                        if (page.items() != null) {
+                          for (AdminUserInfo info : page.items()) {
+                            loadedUsers.add(toAdminUser(info));
+                          }
+                        }
+                        renderUsersToTable(loadedUsers, page.totalItems(), selectedUsername);
+                      } catch (Exception parseEx) {
+                        countSummaryLabel.setText("Data parsing error");
+                      }
+                    }));
   }
 
   private void renderUsersToTable(
@@ -751,25 +834,7 @@ public final class UserManagementPanel extends JPanel {
                               }));
             }
           } else {
-            if (!isEdit && dataStore.findUserByUsername(username).isPresent()) {
-              JOptionPane.showMessageDialog(
-                  dialog,
-                  "Username '@" + username + "' already exists.",
-                  "Duplicate Username",
-                  JOptionPane.ERROR_MESSAGE);
-              return;
-            }
-            if (isEdit) {
-              existingUser.setFullName(fullName);
-              existingUser.setEmail(email);
-              existingUser.setAddress(address);
-              existingUser.setDateOfBirth(dob);
-              existingUser.setGender(genderStr);
-              dataStore.notifyListeners();
-            } else {
-              dataStore.addUser(username, fullName, email, address, dob, genderStr);
-            }
-            dialog.dispose();
+            showNotConnected(dialog);
           }
         });
 
@@ -836,16 +901,7 @@ public final class UserManagementPanel extends JPanel {
                                   }
                                 }));
               } else {
-                boolean nowLocked = controller.toggleUserLock(user.getUsername());
-                JOptionPane.showMessageDialog(
-                    this,
-                    "Account @"
-                        + user.getUsername()
-                        + " is now "
-                        + (nowLocked ? "LOCKED" : "ACTIVE")
-                        + ".",
-                    "Account Status Updated",
-                    JOptionPane.INFORMATION_MESSAGE);
+                showNotConnected(this);
               }
             });
   }
@@ -921,12 +977,7 @@ public final class UserManagementPanel extends JPanel {
                                     }
                                   }));
                 } else {
-                  controller.resetPassword(user, newPass);
-                  JOptionPane.showMessageDialog(
-                      this,
-                      "Password for @" + user.getUsername() + " has been updated successfully.",
-                      "Password Updated",
-                      JOptionPane.INFORMATION_MESSAGE);
+                  showNotConnected(this);
                 }
               }
             });
@@ -987,7 +1038,7 @@ public final class UserManagementPanel extends JPanel {
                                     }
                                   }));
                 } else {
-                  controller.deleteUser(user.getUsername());
+                  showNotConnected(this);
                 }
               }
             });

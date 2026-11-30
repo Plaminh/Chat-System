@@ -1,16 +1,20 @@
 package com.chat.admin.view;
 
 import com.chat.admin.controller.AdminAuthController;
-import com.chat.admin.model.AdminMockDataStore;
 import com.chat.admin.model.AdminUser;
-import com.chat.admin.model.FriendConnection;
 import com.chat.admin.network.SocketClient;
+import com.chat.common.dto.admin.FriendNetworkInfo;
 import com.chat.common.dto.admin.LoginHistoryEntry;
 import com.chat.common.dto.admin.LoginHistoryRequest;
 import com.chat.common.dto.common.PageRequest;
 import com.chat.common.dto.common.PageResult;
 import com.chat.common.dto.common.SortSpec;
+import com.chat.common.dto.social.FriendInfo;
+import com.chat.common.dto.social.UserTarget;
+import com.chat.common.dto.user.UserSummary;
+import com.chat.common.enums.AccountStatus;
 import com.chat.common.enums.ActionType;
+import com.chat.common.enums.PresenceStatus;
 import com.chat.common.enums.SortDirection;
 import com.chat.common.ui.ChatTheme;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -29,7 +33,6 @@ import java.awt.GridLayout;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
-import java.util.List;
 import java.util.concurrent.TimeUnit;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
@@ -61,7 +64,7 @@ public final class UserDetailHistoryDialog extends JDialog {
       DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
   private static final long RESPONSE_TIMEOUT_SECONDS = 5;
   private static final String[] FRIEND_COLUMNS = {
-    "FRIEND USERNAME", "FULL NAME", "MUTUAL FRIENDS", "PRESENCE STATUS"
+    "FRIEND USERNAME", "FULL NAME", "FRIENDS SINCE", "STATUS"
   };
 
   private final ObjectMapper mapper =
@@ -71,7 +74,6 @@ public final class UserDetailHistoryDialog extends JDialog {
           .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
           .build();
 
-  private final AdminMockDataStore dataStore = AdminMockDataStore.getInstance();
   private final AdminUser user;
   private final SocketClient socketClient;
 
@@ -94,6 +96,17 @@ public final class UserDetailHistoryDialog extends JDialog {
         }
       };
   private final JLabel totalLoginsValueLabel = new JLabel("0");
+
+  private final DefaultTableModel friendTableModel =
+      new DefaultTableModel(FRIEND_COLUMNS, 0) {
+        @Override
+        public boolean isCellEditable(int row, int column) {
+          return false;
+        }
+      };
+  private final JLabel directFriendsValueLabel = new JLabel("0 Users");
+  private final JLabel friendsOfFriendsValueLabel = new JLabel("0 Extended");
+  private final JLabel friendStatusLabel = new JLabel(" ");
 
   public UserDetailHistoryDialog(Frame owner, AdminUser user) {
     this(owner, user, AdminAuthController.getSharedSocketClient());
@@ -144,6 +157,23 @@ public final class UserDetailHistoryDialog extends JDialog {
 
     initDialogLayout();
     populateLoginTable();
+    populateFriendNetwork();
+  }
+
+  DefaultTableModel getFriendTableModel() {
+    return friendTableModel;
+  }
+
+  JLabel getDirectFriendsValueLabel() {
+    return directFriendsValueLabel;
+  }
+
+  JLabel getFriendsOfFriendsValueLabel() {
+    return friendsOfFriendsValueLabel;
+  }
+
+  JLabel getFriendStatusLabel() {
+    return friendStatusLabel;
   }
 
   private void initDialogLayout() {
@@ -323,36 +353,17 @@ public final class UserDetailHistoryDialog extends JDialog {
     kpiGrid.add(
         AdminUIComponents.createKpiCard(
             "Direct Friends (1st-Degree)",
-            new JLabel(user.getDirectFriendCount() + " Users"),
+            directFriendsValueLabel,
             "Confirmed direct friend relationships",
             ChatTheme.PRIMARY));
     kpiGrid.add(
         AdminUIComponents.createKpiCard(
             "Friends-of-Friends (2nd-Degree)",
-            new JLabel(user.getFriendsOfFriendsCount() + " Extended"),
+            friendsOfFriendsValueLabel,
             "Second-degree friend network reach",
             ChatTheme.SUCCESS_DOT));
 
-    DefaultTableModel friendModel =
-        new DefaultTableModel(FRIEND_COLUMNS, 0) {
-          @Override
-          public boolean isCellEditable(int row, int column) {
-            return false;
-          }
-        };
-
-    List<FriendConnection> friends = dataStore.getFriendsForUser(user.getUsername());
-    for (FriendConnection f : friends) {
-      friendModel.addRow(
-          new Object[] {
-            "@" + f.friendUsername(),
-            f.friendFullName(),
-            f.mutualFriendsCount() + " mutual friends",
-            f.online() ? "Online" : "Offline"
-          });
-    }
-
-    JTable friendTable = new JTable(friendModel);
+    JTable friendTable = new JTable(friendTableModel);
     AdminUIComponents.styleTable(friendTable);
     friendTable.getColumnModel().getColumn(0).setPreferredWidth(180);
     friendTable.getColumnModel().getColumn(1).setPreferredWidth(220);
@@ -363,10 +374,87 @@ public final class UserDetailHistoryDialog extends JDialog {
         .getColumn(3)
         .setCellRenderer(AdminUIComponents.createStatusBadgeRenderer());
 
+    friendStatusLabel.setFont(ChatTheme.FONT_SMALL);
+    friendStatusLabel.setForeground(ChatTheme.DANGER_TEXT);
+
     tab.add(kpiGrid, BorderLayout.NORTH);
     tab.add(AdminUIComponents.wrapTableInScrollPane(friendTable), BorderLayout.CENTER);
+    tab.add(friendStatusLabel, BorderLayout.SOUTH);
     friendTable.setAutoResizeMode(JTable.AUTO_RESIZE_ALL_COLUMNS);
     return tab;
+  }
+
+  /** Loads the selected user's friends from the server (ADMIN_GET_FRIEND_NETWORK). */
+  private void populateFriendNetwork() {
+    Long targetUserId = parseUserId(user.getId());
+    if (socketClient == null || !socketClient.isConnected() || targetUserId == null) {
+      showFriendError("Not connected to the server.");
+      return;
+    }
+    socketClient
+        .sendAsync(ActionType.ADMIN_GET_FRIEND_NETWORK, new UserTarget(targetUserId))
+        .orTimeout(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .whenComplete(
+            (response, ex) ->
+                SwingUtilities.invokeLater(
+                    () -> {
+                      if (ex != null) {
+                        showFriendError("The server did not respond. Please try again.");
+                        return;
+                      }
+                      if (response == null || !response.success() || response.data() == null) {
+                        String reason =
+                            response == null
+                                ? "no response"
+                                : response.message() != null
+                                    ? response.message()
+                                    : String.valueOf(response.errorCode());
+                        showFriendError("Could not load the friend list: " + reason);
+                        return;
+                      }
+                      try {
+                        renderFriendNetwork(
+                            mapper.treeToValue(response.data(), FriendNetworkInfo.class));
+                      } catch (Exception parseEx) {
+                        showFriendError("Could not read the friend list returned by the server.");
+                      }
+                    }));
+  }
+
+  private void renderFriendNetwork(FriendNetworkInfo network) {
+    friendTableModel.setRowCount(0);
+    for (FriendInfo friend : network.directFriends()) {
+      UserSummary summary = friend.user();
+      friendTableModel.addRow(
+          new Object[] {
+            "@" + summary.username(),
+            summary.fullName(),
+            formatLoginTime(friend.friendshipCreatedAt()),
+            friendStatusText(summary)
+          });
+    }
+    directFriendsValueLabel.setText(network.directCount() + " Users");
+    friendsOfFriendsValueLabel.setText(network.friendsOfFriendsCount() + " Extended");
+    friendStatusLabel.setText(" ");
+  }
+
+  /** Deleted and locked friends are labelled as such; others show their live presence. */
+  static String friendStatusText(UserSummary summary) {
+    if (summary.accountStatus() == AccountStatus.DELETED) {
+      return "Deleted";
+    }
+    if (summary.accountStatus() == AccountStatus.LOCKED) {
+      return "Locked";
+    }
+    return summary.presence() == PresenceStatus.ONLINE ? "Online" : "Offline";
+  }
+
+  /** Shows an error instead of data; no sample friends are shown in place of real ones. */
+  private void showFriendError(String message) {
+    friendTableModel.setRowCount(0);
+    directFriendsValueLabel.setText("0 Users");
+    friendsOfFriendsValueLabel.setText("0 Extended");
+    friendStatusLabel.setText(message);
   }
 
   private JPanel buildDialogFooter() {

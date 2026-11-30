@@ -1,14 +1,17 @@
 package com.chat.server.handler.impl;
 
+import com.chat.common.dto.EventEnvelope;
 import com.chat.common.dto.RequestEnvelope;
 import com.chat.common.dto.ResponseEnvelope;
 import com.chat.common.dto.admin.AccountStatusUpdate;
 import com.chat.common.dto.admin.AdminUserInfo;
+import com.chat.common.dto.event.AccountStatusEvent;
 import com.chat.common.dto.user.UserAccountDetail;
 import com.chat.common.dto.user.UserSummary;
 import com.chat.common.enums.AccountStatus;
 import com.chat.common.enums.ActionType;
 import com.chat.common.enums.ErrorCode;
+import com.chat.common.enums.MessageType;
 import com.chat.common.enums.PresenceStatus;
 import com.chat.common.exception.ProtocolValidationException;
 import com.chat.common.protocol.ProtocolValidator;
@@ -18,7 +21,9 @@ import com.chat.server.repository.UserRepository;
 import com.chat.server.session.OnlineSessionRegistry;
 import com.chat.server.session.SessionContext;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.OffsetDateTime;
 import java.util.Optional;
+import java.util.UUID;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -66,6 +71,15 @@ public class AdminSetAccountStatusHandler implements ActionHandler {
     if (payload.status() == AccountStatus.LOCKED) {
       userRepository.lock(userId);
       if (sessionRegistry != null) {
+        // Tell an online user why the session ends, then close it.
+        AccountStatusEvent statusEvent =
+            new AccountStatusEvent(userId, AccountStatus.LOCKED, OffsetDateTime.now());
+        sessionRegistry.sendToUser(
+            userId,
+            new EventEnvelope(
+                UUID.randomUUID().toString(),
+                MessageType.ACCOUNT_STATUS_CHANGED,
+                mapper.valueToTree(statusEvent)));
         sessionRegistry.disconnectUser(userId);
       }
     } else if (payload.status() == AccountStatus.ACTIVE) {

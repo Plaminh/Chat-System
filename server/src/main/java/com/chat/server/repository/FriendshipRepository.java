@@ -9,6 +9,7 @@ import com.chat.common.dto.common.NumericFilter;
 import com.chat.common.dto.common.PageRequest;
 import com.chat.common.dto.common.PageResult;
 import com.chat.common.dto.common.SortSpec;
+import com.chat.server.model.FriendLink;
 import com.chat.server.model.FriendStatisticRow;
 import com.chat.server.model.UserBrief;
 import java.util.ArrayList;
@@ -136,17 +137,23 @@ public class FriendshipRepository {
     return SqlSupport.page(items, page, total);
   }
 
-  /** All direct friends ordered by full name, including deleted accounts (Admin view). */
-  public List<UserBrief> findAllFriends(long userId) {
+  /**
+   * All direct friends ordered by full name with the friendship creation time, including deleted
+   * accounts (Admin view).
+   */
+  public List<FriendLink> findAllFriends(long userId) {
     return jdbc.query(
         "SELECT "
             + Rows.userBriefColumns("u", "u_")
+            + ", f.created_at AS friendship_created_at"
             + " FROM friendships f JOIN users u ON u.user_id = CASE WHEN f.user_low_id = :me"
             + " THEN f.user_high_id ELSE f.user_low_id END"
             + " WHERE f.user_low_id = :me OR f.user_high_id = :me"
             + " ORDER BY lower(u.full_name), u.user_id",
         Map.of("me", userId),
-        (rs, n) -> Rows.userBrief(rs, "u_"));
+        (rs, n) ->
+            new FriendLink(
+                Rows.userBrief(rs, "u_"), SqlSupport.timestamp(rs, "friendship_created_at")));
   }
 
   /** Number of distinct friends of the user's friends, excluding the user and direct friends. */

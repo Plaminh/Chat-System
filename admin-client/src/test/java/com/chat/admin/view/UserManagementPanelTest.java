@@ -13,6 +13,7 @@ import com.chat.common.enums.AccountStatus;
 import com.chat.common.enums.Gender;
 import com.chat.common.enums.PresenceStatus;
 import com.chat.common.enums.UserRole;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
@@ -27,6 +28,7 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import javax.swing.SwingUtilities;
@@ -54,37 +56,90 @@ class UserManagementPanelTest {
   }
 
   @Test
-  void rendersFallbackDataWhenDisconnected() throws Exception {
+  void showsNoSampleUsersWhenDisconnected() throws Exception {
     UserManagementPanel panel = onEdt(() -> new UserManagementPanel((SocketClient) null));
-    assertNotNull(panel);
+
+    assertEquals(0, onEdt(() -> panel.getUserTable().getRowCount()));
+    assertTrue(onEdt(() -> panel.getCountSummaryLabel().getText()).contains("Not connected"));
+    assertFalse(onEdt(() -> panel.getNextPageButton().isEnabled()));
   }
 
   @Test
   void loadsAndRendersUsersFromLiveSocket() throws Exception {
-    startServer(
-        req -> {
-          AdminUserInfo user1 =
-              new AdminUserInfo(
-                  new UserAccountDetail(
-                      new UserSummary(
-                          101L, "alice", "Alice Wonder", AccountStatus.ACTIVE, PresenceStatus.OFFLINE),
-                      "alice@example.com",
-                      "Hanoi",
-                      LocalDate.of(2001, 5, 20),
-                      Gender.FEMALE,
-                      UserRole.USER,
-                      OffsetDateTime.now().minusDays(10),
-                      OffsetDateTime.now()));
-          PageResult<AdminUserInfo> result =
-              new PageResult<>(List.of(user1), 0, 100, 1, 1);
-          return new ResponseEnvelope(
-              req.requestId(), true, mapper.valueToTree(result), null, null);
-        });
+    startServer(req -> page(req, 0, 1, 1, user(101L, "alice")));
 
     UserManagementPanel panel = onEdt(() -> new UserManagementPanel(socketClient));
 
-    waitFor(() -> panel.getComponentCount() > 0);
-    assertNotNull(panel);
+    waitFor(() -> rowCount(panel) == 1);
+    assertEquals("101", onEdt(() -> panel.getUserTable().getValueAt(0, 0)));
+    assertEquals("Page 1 / 1", onEdt(() -> panel.getPageLabel().getText()));
+  }
+
+  @Test
+  void requestsTheNextPageAndDisablesNavigationAtTheEnds() throws Exception {
+    List<Integer> requestedPages = new CopyOnWriteArrayList<>();
+    startServer(
+        req -> {
+          JsonNode page = req.data().path("page");
+          requestedPages.add(page.path("page").asInt());
+          assertEquals(UserManagementPanel.PAGE_SIZE, page.path("size").asInt());
+          int pageNo = page.path("page").asInt();
+          return page(req, pageNo, 2, 21, user(200L + pageNo, "user" + pageNo));
+        });
+
+    UserManagementPanel panel = onEdt(() -> new UserManagementPanel(socketClient));
+    waitFor(() -> "Page 1 / 2".equals(label(panel)));
+    assertFalse(onEdt(() -> panel.getPrevPageButton().isEnabled()));
+    assertTrue(onEdt(() -> panel.getNextPageButton().isEnabled()));
+
+    onEdt(
+        () -> {
+          panel.getNextPageButton().doClick();
+          return null;
+        });
+
+    waitFor(() -> "Page 2 / 2".equals(label(panel)));
+    assertEquals(List.of(0, 1), requestedPages);
+    assertEquals("201", onEdt(() -> panel.getUserTable().getValueAt(0, 0)));
+    assertTrue(onEdt(() -> panel.getPrevPageButton().isEnabled()));
+    assertFalse(onEdt(() -> panel.getNextPageButton().isEnabled()));
+  }
+
+  private ResponseEnvelope page(
+      RequestEnvelope req, int page, int totalPages, long totalItems, AdminUserInfo user) {
+    PageResult<AdminUserInfo> result =
+        new PageResult<>(
+            List.of(user), page, UserManagementPanel.PAGE_SIZE, totalItems, totalPages);
+    return new ResponseEnvelope(req.requestId(), true, mapper.valueToTree(result), null, null);
+  }
+
+  private static AdminUserInfo user(long id, String username) {
+    return new AdminUserInfo(
+        new UserAccountDetail(
+            new UserSummary(id, username, "Name " + id, AccountStatus.ACTIVE, PresenceStatus.OFFLINE),
+            username + "@example.com",
+            "Hanoi",
+            LocalDate.of(2001, 5, 20),
+            Gender.FEMALE,
+            UserRole.USER,
+            OffsetDateTime.now().minusDays(10),
+            OffsetDateTime.now()));
+  }
+
+  private static int rowCount(UserManagementPanel panel) {
+    try {
+      return onEdt(() -> panel.getUserTable().getRowCount());
+    } catch (Exception e) {
+      return -1;
+    }
+  }
+
+  private static String label(UserManagementPanel panel) {
+    try {
+      return onEdt(() -> panel.getPageLabel().getText());
+    } catch (Exception e) {
+      return "";
+    }
   }
 
   private void startServer(Function<RequestEnvelope, ResponseEnvelope> responder) throws Exception {

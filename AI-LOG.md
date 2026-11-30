@@ -2019,3 +2019,22 @@ Kept: All other A7 changes, which merged automatically: `AdminGetFriendStatistic
 Rejected: Committing or pushing.
 
 By hand: Root `mvn -B verify` passed without PostgreSQL running (common 67, admin-client 36 with 1 skipped, user-client 69, server 172 with 48 skipped). The PostgreSQL integration tests and the Admin Console screens were not run; final review remains with the developers.
+
+## 2026-11-30 — Complete A1: friend network, ACCOUNT_STATUS_CHANGED, no mock data, paging
+
+Tool: Claude Code (Claude Opus 5.5).
+
+Asked for: Check A1 (admin user management) on `dev` against its issue and fix what was missing.
+
+Changed:
+- Server: added `AdminGetFriendNetworkHandler` for `ADMIN_GET_FRIEND_NETWORK` (A1 f). It returns the selected user's direct friends, deleted accounts included, with the friendship creation time, plus the distinct friends-of-friends count; an unknown user returns `NOT_FOUND`. `FriendshipRepository.findAllFriends` now returns `FriendLink` (friend plus `friendships.created_at`) so `FriendInfo.friendshipCreatedAt` is the friendship time, not the account creation time.
+- Server: `AdminSetAccountStatusHandler` sends `ACCOUNT_STATUS_CHANGED` (`AccountStatusEvent`, LOCKED) to an online user before closing the session. Unlocking sends nothing.
+- Admin client: removed `AdminMockDataStore` from `UserManagementPanel` and `UserDetailHistoryDialog`. Without a server connection the list is empty with a "Not connected" message, and create/edit/lock/reset/delete show an error instead of changing sample data. The friend tab loads `ADMIN_GET_FRIEND_NETWORK` (columns: username, full name, friends since, status Online/Offline/Locked/Deleted).
+- Admin client: the user list requests pages of 20 with Prev/Next and "Page x / y"; changing the filter or sort returns to page 1.
+- Tests: `AdminFriendNetworkHandlerIntegrationTest` (PostgreSQL), two new cases in `AdminSetAccountStatusHandlerTest`, `UserManagementPanelTest` rewritten to check the disconnected state and page requests, a status-text case in `UserDetailHistoryDialogTest`, which no longer reads the mock store.
+
+Kept: `common` DTOs and protocol, the database schema, `AdminMockDataStore` itself (other admin screens still use it), the 6-character minimum for admin-set passwords.
+
+Rejected: Running `mvn spotless:apply`; sending ACCOUNT_STATUS_CHANGED on delete (the issue asks for lock only); handling the event in user-client (not part of A1); committing or pushing.
+
+By hand: Root `mvn -B verify` passed with PostgreSQL running (common 67, admin-client 38 with 1 skipped, user-client 69, server 177 with none skipped). A live `server.jar` on the Docker database passed 33/33 protocol checks as `admin_dev`: filters, sort, paging, create, update, lock with the event and disconnect, unlock, password reset, per-user login history, the friend network of `alice_sample` (bob and carol with their seed friendship dates, 1 friend of a friend) and soft delete; the two probe accounts were removed afterwards. The server needed `-Dspring.mail.host=localhost` to start (see the U3 note). The new files pass `spotless:check`; the five edited files that fail it already failed on `dev`. The Swing screens were not driven by hand; final review remains with the developers.
