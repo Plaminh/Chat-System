@@ -124,6 +124,193 @@ public final class AuthHandlerTestSupport {
         }
 
         @Override
+        public boolean existsByUsername(String username) {
+            if (username == null) return false;
+            return usersByUsername.containsKey(username.toLowerCase());
+        }
+
+        @Override
+        public boolean existsByEmail(String email, long exceptUserId) {
+            if (email == null) return false;
+            return usersById.values().stream()
+                    .anyMatch(u -> u.userId() != exceptUserId && email.equalsIgnoreCase(u.email()));
+        }
+
+        @Override
+        public long insert(com.chat.server.model.NewUser user) {
+            long newId = usersById.keySet().stream().mapToLong(v -> v).max().orElse(0) + 1;
+            User created = new User(
+                    newId,
+                    user.username(),
+                    user.passwordHash(),
+                    user.email(),
+                    user.fullName(),
+                    user.address(),
+                    user.dateOfBirth(),
+                    user.gender(),
+                    user.role(),
+                    AccountStatus.ACTIVE,
+                    null,
+                    null,
+                    null,
+                    java.time.OffsetDateTime.now(),
+                    java.time.OffsetDateTime.now()
+            );
+            addUser(created);
+            return newId;
+        }
+
+        @Override
+        public boolean updateProfile(long userId, com.chat.server.model.UserProfile profile) {
+            User existing = usersById.get(userId);
+            if (existing == null) return false;
+            User updated = new User(
+                    existing.userId(),
+                    existing.username(),
+                    existing.passwordHash(),
+                    profile.email(),
+                    profile.fullName(),
+                    profile.address(),
+                    profile.dateOfBirth(),
+                    profile.gender(),
+                    existing.role(),
+                    existing.accountStatus(),
+                    existing.lockedAt(),
+                    existing.deletedAt(),
+                    existing.passwordChangedAt(),
+                    existing.createdAt(),
+                    java.time.OffsetDateTime.now()
+            );
+            addUser(updated);
+            return true;
+        }
+
+        @Override
+        public boolean updateProfileAndRole(long userId, com.chat.server.model.UserProfile profile, UserRole role) {
+            User existing = usersById.get(userId);
+            if (existing == null) return false;
+            User updated = new User(
+                    existing.userId(),
+                    existing.username(),
+                    existing.passwordHash(),
+                    profile.email(),
+                    profile.fullName(),
+                    profile.address(),
+                    profile.dateOfBirth(),
+                    profile.gender(),
+                    role,
+                    existing.accountStatus(),
+                    existing.lockedAt(),
+                    existing.deletedAt(),
+                    existing.passwordChangedAt(),
+                    existing.createdAt(),
+                    java.time.OffsetDateTime.now()
+            );
+            addUser(updated);
+            return true;
+        }
+
+        @Override
+        public boolean lock(long userId) {
+            User existing = usersById.get(userId);
+            if (existing == null) return false;
+            User updated = new User(
+                    existing.userId(),
+                    existing.username(),
+                    existing.passwordHash(),
+                    existing.email(),
+                    existing.fullName(),
+                    existing.address(),
+                    existing.dateOfBirth(),
+                    existing.gender(),
+                    existing.role(),
+                    AccountStatus.LOCKED,
+                    java.time.OffsetDateTime.now(),
+                    existing.deletedAt(),
+                    existing.passwordChangedAt(),
+                    existing.createdAt(),
+                    java.time.OffsetDateTime.now()
+            );
+            addUser(updated);
+            return true;
+        }
+
+        @Override
+        public boolean unlock(long userId) {
+            User existing = usersById.get(userId);
+            if (existing == null) return false;
+            User updated = new User(
+                    existing.userId(),
+                    existing.username(),
+                    existing.passwordHash(),
+                    existing.email(),
+                    existing.fullName(),
+                    existing.address(),
+                    existing.dateOfBirth(),
+                    existing.gender(),
+                    existing.role(),
+                    AccountStatus.ACTIVE,
+                    null,
+                    existing.deletedAt(),
+                    existing.passwordChangedAt(),
+                    existing.createdAt(),
+                    java.time.OffsetDateTime.now()
+            );
+            addUser(updated);
+            return true;
+        }
+
+        @Override
+        public boolean softDelete(long userId) {
+            User existing = usersById.get(userId);
+            if (existing == null) return false;
+            User updated = new User(
+                    existing.userId(),
+                    existing.username(),
+                    existing.passwordHash(),
+                    existing.email(),
+                    existing.fullName(),
+                    existing.address(),
+                    existing.dateOfBirth(),
+                    existing.gender(),
+                    existing.role(),
+                    AccountStatus.DELETED,
+                    existing.lockedAt(),
+                    java.time.OffsetDateTime.now(),
+                    existing.passwordChangedAt(),
+                    existing.createdAt(),
+                    java.time.OffsetDateTime.now()
+            );
+            addUser(updated);
+            return true;
+        }
+
+        @Override
+        public boolean updatePasswordHash(long userId, String passwordHash) {
+            User existing = usersById.get(userId);
+            if (existing == null) return false;
+            User updated = new User(
+                    existing.userId(),
+                    existing.username(),
+                    passwordHash,
+                    existing.email(),
+                    existing.fullName(),
+                    existing.address(),
+                    existing.dateOfBirth(),
+                    existing.gender(),
+                    existing.role(),
+                    existing.accountStatus(),
+                    existing.lockedAt(),
+                    existing.deletedAt(),
+                    java.time.OffsetDateTime.now(),
+                    existing.createdAt(),
+                    java.time.OffsetDateTime.now()
+            );
+            addUser(updated);
+            return true;
+        }
+
+        @Override
         public PageResult<User> findForAdmin(
                 String query,
                 AccountStatus status,
