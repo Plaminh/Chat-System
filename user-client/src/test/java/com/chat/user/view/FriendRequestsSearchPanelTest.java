@@ -1,23 +1,31 @@
 package com.chat.user.view;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.chat.common.dto.ResponseEnvelope;
+import com.chat.common.dto.chat.ConversationSummary;
 import com.chat.common.dto.common.PageRequest;
 import com.chat.common.dto.common.PageResult;
 import com.chat.common.dto.social.FriendRequestDecisionRequest;
 import com.chat.common.dto.social.FriendRequestIdTarget;
 import com.chat.common.dto.social.FriendRequestInfo;
 import com.chat.common.dto.social.FriendRequestListRequest;
+import com.chat.common.dto.social.FriendRequestTarget;
+import com.chat.common.dto.social.UserTarget;
+import com.chat.common.dto.user.UserSearchRequest;
 import com.chat.common.dto.user.UserSummary;
 import com.chat.common.enums.AccountStatus;
 import com.chat.common.enums.ActionType;
+import com.chat.common.enums.ConversationType;
+import com.chat.common.enums.ErrorCode;
 import com.chat.common.enums.FriendRequestDecision;
 import com.chat.common.enums.FriendRequestDirection;
 import com.chat.common.enums.FriendRequestStatus;
 import com.chat.common.enums.PresenceStatus;
-import com.chat.user.model.UserProfile;
 import com.chat.user.network.SocketClient;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.json.JsonMapper;
@@ -26,6 +34,8 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -106,6 +116,131 @@ class FriendRequestsSearchPanelTest {
     assertEquals(new PageRequest(0, 100), payload.page());
   }
 
+  @Test
+  void findPeopleSearchesTheServerByUsernameOrFullName() throws Exception {
+    Map<ActionType, Object> sent = new ConcurrentHashMap<>();
+    FriendRequestsSearchPanel panel =
+        createSearchPanel(sent, List.of(summary(7, "minh")), null, new AtomicReference<>());
+
+    panel.getSearchField().setText("  @Minh ");
+    panel.searchUsers();
+    flushEdt();
+
+    UserSearchRequest payload = (UserSearchRequest) sent.get(ActionType.SEARCH_USERS);
+    assertEquals("Minh", payload.query());
+    assertEquals(new PageRequest(0, 50), payload.page());
+    assertEquals(
+        List.of(7L), panel.getVisibleSearchResults().stream().map(UserSummary::userId).toList());
+    assertNotNull(findButton(panel, "Message"));
+    assertNotNull(findButton(panel, "Add to Group"));
+  }
+
+  @Test
+  void emptySearchDoesNotCallTheServer() throws Exception {
+    Map<ActionType, Object> sent = new ConcurrentHashMap<>();
+    FriendRequestsSearchPanel panel =
+        createSearchPanel(sent, List.of(), null, new AtomicReference<>());
+
+    panel.getSearchField().setText("  @ ");
+    panel.searchUsers();
+    flushEdt();
+
+    assertFalse(sent.containsKey(ActionType.SEARCH_USERS));
+    assertEquals("Enter a username or full name to search.", panel.getSearchFeedback().getText());
+  }
+
+  @Test
+  void messageOpensTheDirectConversationOnTheServerBeforeOpeningChat() throws Exception {
+    Map<ActionType, Object> sent = new ConcurrentHashMap<>();
+    AtomicReference<UserSummary> opened = new AtomicReference<>();
+    FriendRequestsSearchPanel panel =
+        createSearchPanel(sent, List.of(summary(7, "minh")), null, opened);
+    panel.getSearchField().setText("minh");
+    panel.searchUsers();
+    flushEdt();
+
+    clickButton(panel, "Message");
+    flushEdt();
+
+    assertEquals(7L, ((UserTarget) sent.get(ActionType.OPEN_DIRECT_CONVERSATION)).targetUserId());
+    assertEquals(7L, opened.get().userId());
+  }
+
+  @Test
+  void blockedConversationIsNotOpened() throws Exception {
+    Map<ActionType, Object> sent = new ConcurrentHashMap<>();
+    AtomicReference<UserSummary> opened = new AtomicReference<>();
+    FriendRequestsSearchPanel panel =
+        createSearchPanel(
+            sent, List.of(summary(7, "minh")), ErrorCode.BLOCKED_RELATIONSHIP, opened);
+    panel.getSearchField().setText("minh");
+    panel.searchUsers();
+    flushEdt();
+
+    clickButton(panel, "Message");
+    flushEdt();
+
+    assertNull(opened.get());
+    assertEquals("blocked", panel.getSearchFeedback().getText());
+  }
+
+  @Test
+  void addFriendSendsARealFriendRequest() throws Exception {
+    Map<ActionType, Object> sent = new ConcurrentHashMap<>();
+    FriendRequestsSearchPanel panel =
+        createSearchPanel(sent, List.of(summary(7, "minh")), null, new AtomicReference<>());
+    panel.getSearchField().setText("minh");
+    panel.searchUsers();
+    flushEdt();
+
+    clickButton(panel, "Add Friend");
+    flushEdt();
+
+    assertEquals(
+        7L, ((FriendRequestTarget) sent.get(ActionType.SEND_FRIEND_REQUEST)).targetUserId());
+    assertNotNull(findButton(panel, "Request Sent"));
+  }
+
+  private FriendRequestsSearchPanel createSearchPanel(
+      Map<ActionType, Object> sent,
+      List<UserSummary> results,
+      ErrorCode openError,
+      AtomicReference<UserSummary> opened) {
+    return new FriendRequestsSearchPanel(
+        new SocketClient(),
+        (action, payload) -> {
+          sent.put(action, payload);
+          if (action == ActionType.OPEN_DIRECT_CONVERSATION && openError != null) {
+            return CompletableFuture.completedFuture(
+                new ResponseEnvelope("request", false, null, openError, "blocked"));
+          }
+          Object data =
+              switch (action) {
+                case LIST_FRIEND_REQUESTS -> new PageResult<>(List.of(), 0, 100, 0, 0);
+                case SEARCH_USERS -> new PageResult<>(results, 0, 50, results.size(), 1);
+                case OPEN_DIRECT_CONVERSATION ->
+                    new ConversationSummary(
+                        42, ConversationType.DIRECT, null, false, null, CREATED_AT);
+                case SEND_FRIEND_REQUEST ->
+                    new FriendRequestInfo(
+                        5,
+                        summary(1, "me"),
+                        results.get(0),
+                        FriendRequestStatus.PENDING,
+                        CREATED_AT,
+                        null);
+                default -> java.util.Map.of();
+              };
+          return CompletableFuture.completedFuture(
+              new ResponseEnvelope("request", true, mapper.valueToTree(data), null, null));
+        },
+        new HashSet<>(),
+        new HashSet<>(),
+        opened::set,
+        user -> {},
+        () -> {});
+  }
+
   private FriendRequestsSearchPanel createPanel(
       List<FriendRequestInfo> requests,
       AtomicReference<ActionType> sentAction,
@@ -143,13 +278,10 @@ class FriendRequestsSearchPanelTest {
                       null,
                       null));
             },
-            List.<UserProfile>of(),
             new HashSet<>(),
             new HashSet<>(),
-            new HashSet<>(),
-            new HashSet<>(),
-            profile -> {},
-            profile -> {},
+            user -> {},
+            user -> {},
             acceptedCallback::incrementAndGet);
     panel.getDirectionSelector().setSelectedItem(direction);
     panel.refreshRequests();

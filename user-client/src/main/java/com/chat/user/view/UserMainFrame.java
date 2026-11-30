@@ -4,6 +4,7 @@ import com.chat.common.dto.EventEnvelope;
 import com.chat.common.dto.event.FriendRequestEvent;
 import com.chat.common.dto.social.FriendRequestInfo;
 import com.chat.common.dto.social.PresenceUpdate;
+import com.chat.common.dto.user.UserSummary;
 import com.chat.common.enums.FriendRequestStatus;
 import com.chat.common.enums.MessageType;
 import com.chat.common.enums.PresenceStatus;
@@ -65,7 +66,6 @@ public final class UserMainFrame extends JPanel {
   private final UserNavigationSidebar navigationSidebar;
   private final Map<Destination, JComponent> views = new EnumMap<>(Destination.class);
   private final Set<String> blockedByMeUsernames = new HashSet<>();
-  private final Set<String> blockedMeUsernames = new HashSet<>();
   private final Set<String> friendUsernames = new HashSet<>();
   private final Set<String> outgoingRequestUsernames = new HashSet<>();
   private final List<UserProfile> knownProfiles = new ArrayList<>();
@@ -255,7 +255,6 @@ public final class UserMainFrame extends JPanel {
   private void installSampleViews() {
     UserProfile currentUser = sessionState.getProfile();
     blockedByMeUsernames.add("blocked.user");
-    blockedMeUsernames.add("thu.nguyen");
     List<UserProfile> directory = FriendRequestsSearchPanel.createSampleDirectory();
     knownProfiles.addAll(directory);
 
@@ -277,15 +276,12 @@ public final class UserMainFrame extends JPanel {
     friendRequestsPanel =
         new FriendRequestsSearchPanel(
             socketClient,
-            directory,
-            blockedByMeUsernames,
-            blockedMeUsernames,
             friendUsernames,
             outgoingRequestUsernames,
-            profile -> openChat(profile.username(), profile.fullName()),
-            profile -> {
+            user -> openChat(user.username(), user.fullName()),
+            user -> {
               showDestination(Destination.GROUPS);
-              groupsPanel.startGroupCreationWith(profile);
+              groupsPanel.startGroupCreationWith(groupMemberProfile(user));
             },
             () -> {
               if (friendsPanel != null) {
@@ -309,6 +305,17 @@ public final class UserMainFrame extends JPanel {
     registerView(Destination.REQUESTS, friendRequestsPanel);
     registerView(Destination.GROUPS, groupsPanel);
     registerView(Destination.PROFILE, profilePanel);
+  }
+
+  /** Profile for the group screens, which still use sample data until U12. */
+  private static UserProfile groupMemberProfile(UserSummary user) {
+    return new UserProfile(
+        user.username(),
+        user.fullName(),
+        user.username() + "@example.test",
+        "Not available",
+        LocalDate.of(2000, 1, 1),
+        "Not specified");
   }
 
   private void openChat(String username, String displayName) {

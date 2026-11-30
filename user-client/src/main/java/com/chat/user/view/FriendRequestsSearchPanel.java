@@ -7,13 +7,16 @@ import com.chat.common.dto.social.FriendRequestDecisionRequest;
 import com.chat.common.dto.social.FriendRequestIdTarget;
 import com.chat.common.dto.social.FriendRequestInfo;
 import com.chat.common.dto.social.FriendRequestListRequest;
+import com.chat.common.dto.social.FriendRequestTarget;
+import com.chat.common.dto.social.UserTarget;
+import com.chat.common.dto.user.UserSearchRequest;
 import com.chat.common.dto.user.UserSummary;
 import com.chat.common.enums.ActionType;
 import com.chat.common.enums.FriendRequestDecision;
 import com.chat.common.enums.FriendRequestDirection;
 import com.chat.common.enums.FriendRequestStatus;
+import com.chat.common.enums.PresenceStatus;
 import com.chat.common.ui.ChatTheme;
-import com.chat.user.controller.FriendsController;
 import com.chat.user.model.UserProfile;
 import com.chat.user.network.SocketClient;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -21,7 +24,6 @@ import java.awt.BorderLayout;
 import java.awt.FlowLayout;
 import java.awt.GridLayout;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -44,39 +46,38 @@ import javax.swing.event.DocumentListener;
 
 public final class FriendRequestsSearchPanel extends JPanel {
   private static final int REQUESTS_PAGE_SIZE = 100;
+  private static final int SEARCH_PAGE_SIZE = 50;
 
   private final SocketClient decoder;
   private final BiFunction<ActionType, Object, CompletableFuture<ResponseEnvelope>> requestSender;
   private final List<FriendRequestInfo> requests = new ArrayList<>();
-  private final List<UserProfile> directory;
-  private final Set<String> blockedByMeUsernames;
-  private final Set<String> blockedMeUsernames;
+  private final List<UserSummary> searchResultUsers = new ArrayList<>();
   private final Set<String> friendUsernames;
   private final Set<String> outgoingRequestUsernames;
-  private final Consumer<UserProfile> openChatHandler;
-  private final Consumer<UserProfile> selectForGroupHandler;
+  private final Consumer<UserSummary> openChatHandler;
+  private final Consumer<UserSummary> selectForGroupHandler;
   private final Runnable friendAcceptedHandler;
-  private final FriendsController controller = new FriendsController();
   private final JTextField requestFilterField = ChatTheme.createTextField(24);
   private final JComboBox<FriendRequestDirection> directionSelector =
       new JComboBox<>(FriendRequestDirection.values());
   private final JTextField searchField = ChatTheme.createTextField(24);
+  private final JButton searchButton = ChatTheme.createPrimaryButton("Search");
   private final JLabel requestFeedback = new JLabel(" ", SwingConstants.LEFT);
+  private final JLabel searchFeedback = new JLabel(" ", SwingConstants.LEFT);
   private final JPanel requestList = new JPanel();
   private final JPanel searchResults = new JPanel();
   private List<FriendRequestInfo> visibleRequests = List.of();
-  private List<UserProfile> visibleSearchResults = List.of();
+  private List<UserSummary> visibleSearchResults = List.of();
   private long requestSequence;
+  private long searchSequence;
+  private boolean hasSearched;
 
   public FriendRequestsSearchPanel(
       SocketClient socketClient,
-      List<UserProfile> directory,
-      Set<String> blockedByMeUsernames,
-      Set<String> blockedMeUsernames,
       Set<String> friendUsernames,
       Set<String> outgoingRequestUsernames,
-      Consumer<UserProfile> openChatHandler,
-      Consumer<UserProfile> selectForGroupHandler,
+      Consumer<UserSummary> openChatHandler,
+      Consumer<UserSummary> selectForGroupHandler,
       Runnable friendAcceptedHandler) {
     this(
         socketClient,
@@ -85,9 +86,6 @@ public final class FriendRequestsSearchPanel extends JPanel {
                 CompletableFuture.failedFuture(
                     new IllegalStateException("Socket client is not configured"))
             : socketClient::sendAsync,
-        directory,
-        blockedByMeUsernames,
-        blockedMeUsernames,
         friendUsernames,
         outgoingRequestUsernames,
         openChatHandler,
@@ -98,21 +96,14 @@ public final class FriendRequestsSearchPanel extends JPanel {
   FriendRequestsSearchPanel(
       SocketClient socketClient,
       BiFunction<ActionType, Object, CompletableFuture<ResponseEnvelope>> requestSender,
-      List<UserProfile> directory,
-      Set<String> blockedByMeUsernames,
-      Set<String> blockedMeUsernames,
       Set<String> friendUsernames,
       Set<String> outgoingRequestUsernames,
-      Consumer<UserProfile> openChatHandler,
-      Consumer<UserProfile> selectForGroupHandler,
+      Consumer<UserSummary> openChatHandler,
+      Consumer<UserSummary> selectForGroupHandler,
       Runnable friendAcceptedHandler) {
     super(new BorderLayout());
     this.decoder = socketClient != null ? socketClient : new SocketClient();
     this.requestSender = Objects.requireNonNull(requestSender, "requestSender");
-    this.directory = new ArrayList<>(Objects.requireNonNull(directory, "directory"));
-    this.blockedByMeUsernames =
-        Objects.requireNonNull(blockedByMeUsernames, "blockedByMeUsernames");
-    this.blockedMeUsernames = Objects.requireNonNull(blockedMeUsernames, "blockedMeUsernames");
     this.friendUsernames = Objects.requireNonNull(friendUsernames, "friendUsernames");
     this.outgoingRequestUsernames =
         Objects.requireNonNull(outgoingRequestUsernames, "outgoingRequestUsernames");
@@ -127,6 +118,7 @@ public final class FriendRequestsSearchPanel extends JPanel {
     refreshRequests();
   }
 
+  /** Sample profiles still used by the group screens until U12 connects them to the server. */
   public static List<UserProfile> createSampleDirectory() {
     return List.of(
         sampleProfile("quang.vo", "Võ Quang", "quang@example.test"),
@@ -155,8 +147,38 @@ public final class FriendRequestsSearchPanel extends JPanel {
     return List.copyOf(requests);
   }
 
-  List<UserProfile> getVisibleSearchResults() {
+  List<UserSummary> getVisibleSearchResults() {
     return visibleSearchResults;
+  }
+
+  JLabel getSearchFeedback() {
+    return searchFeedback;
+  }
+
+  /** Searches users on the server by username or full name ({@code SEARCH_USERS}). */
+  public void searchUsers() {
+    String query = searchField.getText().trim();
+    if (query.startsWith("@")) {
+      query = query.substring(1).trim();
+    }
+    if (query.isEmpty()) {
+      searchSequence++;
+      hasSearched = false;
+      searchResultUsers.clear();
+      searchFeedback.setText("Enter a username or full name to search.");
+      renderSearchResults();
+      return;
+    }
+    long sequence = ++searchSequence;
+    searchFeedback.setText("Searching users...");
+    requestSender
+        .apply(
+            ActionType.SEARCH_USERS,
+            new UserSearchRequest(query, new PageRequest(0, SEARCH_PAGE_SIZE)))
+        .whenComplete(
+            (response, error) ->
+                SwingUtilities.invokeLater(
+                    () -> handleSearchResponse(sequence, response, error)));
   }
 
   public void refreshRequests() {
@@ -195,7 +217,8 @@ public final class FriendRequestsSearchPanel extends JPanel {
     searchField.putClientProperty("JTextField.placeholderText", "Username or full name");
     requestFilterField.getDocument().addDocumentListener(documentListener(this::refreshRequests));
     directionSelector.addActionListener(event -> refreshRequests());
-    searchField.getDocument().addDocumentListener(documentListener(this::renderSearchResults));
+    searchField.addActionListener(event -> searchUsers());
+    searchButton.addActionListener(event -> searchUsers());
   }
 
   private JPanel buildRequestsTab() {
@@ -246,8 +269,16 @@ public final class FriendRequestsSearchPanel extends JPanel {
     titleBlock.setOpaque(false);
     titleBlock.add(title);
     titleBlock.add(description);
+    JPanel searchBar = new JPanel(new BorderLayout(ChatTheme.SPACE_SM, 0));
+    searchBar.setOpaque(false);
+    searchBar.add(searchField, BorderLayout.CENTER);
+    searchBar.add(searchButton, BorderLayout.EAST);
+    JPanel searchControls = new JPanel(new GridLayout(0, 1, 0, ChatTheme.SPACE_XS));
+    searchControls.setOpaque(false);
+    searchControls.add(searchBar);
+    searchControls.add(searchFeedback);
     heading.add(titleBlock, BorderLayout.NORTH);
-    heading.add(searchField, BorderLayout.SOUTH);
+    heading.add(searchControls, BorderLayout.SOUTH);
     searchResults.setLayout(new javax.swing.BoxLayout(searchResults, javax.swing.BoxLayout.Y_AXIS));
     searchResults.setBackground(ChatTheme.CANVAS_BG);
     JScrollPane scroll = new JScrollPane(searchResults);
@@ -316,18 +347,42 @@ public final class FriendRequestsSearchPanel extends JPanel {
     requestList.repaint();
   }
 
+  private void handleSearchResponse(long sequence, ResponseEnvelope response, Throwable error) {
+    if (sequence != searchSequence) {
+      return;
+    }
+    if (error != null) {
+      searchFeedback.setText("Could not search users on the server.");
+      return;
+    }
+    if (response == null || !response.success() || response.data() == null) {
+      searchFeedback.setText(failureMessage(response, "Could not search users on the server."));
+      return;
+    }
+    try {
+      PageResult<UserSummary> page = decoder.decodePage(response.data(), UserSummary.class);
+      searchResultUsers.clear();
+      if (page != null) {
+        searchResultUsers.addAll(page.items());
+      }
+      hasSearched = true;
+      searchFeedback.setText(searchResultUsers.size() + " user(s) found.");
+      renderSearchResults();
+    } catch (JsonProcessingException exception) {
+      searchFeedback.setText("The server returned an invalid search result.");
+    }
+  }
+
   private void renderSearchResults() {
-    String entered = searchField.getText().trim().toLowerCase(Locale.ROOT);
-    visibleSearchResults =
-        controller.searchUsers(directory, blockedByMeUsernames, blockedMeUsernames, entered);
+    visibleSearchResults = List.copyOf(searchResultUsers);
     searchResults.removeAll();
-    if (entered.isEmpty()) {
+    if (!hasSearched) {
       searchResults.add(emptyLabel("Enter a username or full name to start searching."));
     } else if (visibleSearchResults.isEmpty()) {
       searchResults.add(emptyLabel("No matching users found."));
     } else {
-      for (UserProfile profile : visibleSearchResults) {
-        searchResults.add(createSearchResultRow(profile));
+      for (UserSummary user : visibleSearchResults) {
+        searchResults.add(createSearchResultRow(user));
         searchResults.add(javax.swing.Box.createVerticalStrut(ChatTheme.SPACE_SM));
       }
     }
@@ -426,25 +481,32 @@ public final class FriendRequestsSearchPanel extends JPanel {
     }
   }
 
-  private JPanel createSearchResultRow(UserProfile profile) {
+  private JPanel createSearchResultRow(UserSummary user) {
     JPanel row = ChatTheme.createCardPanel();
     row.setLayout(new BorderLayout(ChatTheme.SPACE_MD, ChatTheme.SPACE_MD));
-    JLabel identity = new JLabel(profile.fullName() + "  •  @" + profile.username());
+    boolean online = user.presence() == PresenceStatus.ONLINE;
+    JLabel identity =
+        new JLabel(
+            user.fullName()
+                + "  •  @"
+                + user.username()
+                + "  •  "
+                + (online ? "Online" : "Offline"));
     identity.setFont(ChatTheme.FONT_BODY_BOLD);
     identity.setForeground(ChatTheme.TEXT_PRIMARY);
     JButton chat = ChatTheme.createPrimaryButton("Message");
-    chat.addActionListener(event -> openChatHandler.accept(profile));
+    chat.addActionListener(event -> openDirectConversation(user, chat));
     JButton addToGroup = ChatTheme.createSecondaryButton("Add to Group");
-    addToGroup.addActionListener(event -> selectForGroupHandler.accept(profile));
+    addToGroup.addActionListener(event -> selectForGroupHandler.accept(user));
     JButton addFriend = ChatTheme.createSecondaryButton("Add Friend");
-    boolean alreadyFriend = containsUsername(friendUsernames, profile.username());
+    boolean alreadyFriend = containsUsername(friendUsernames, user.username());
     boolean incomingRequest =
         requests.stream()
             .anyMatch(
                 request ->
                     request.status() == FriendRequestStatus.PENDING
-                        && request.sender().username().equalsIgnoreCase(profile.username()));
-    boolean outgoingRequest = containsUsername(outgoingRequestUsernames, profile.username());
+                        && request.sender().userId() == user.userId());
+    boolean outgoingRequest = containsUsername(outgoingRequestUsernames, user.username());
     if (alreadyFriend) {
       addFriend.setText("Friends");
     } else if (incomingRequest) {
@@ -452,11 +514,7 @@ public final class FriendRequestsSearchPanel extends JPanel {
     } else if (outgoingRequest) {
       addFriend.setText("Request Sent");
     } else {
-      addFriend.addActionListener(
-          event -> {
-            outgoingRequestUsernames.add(profile.username());
-            renderSearchResults();
-          });
+      addFriend.addActionListener(event -> sendFriendRequest(user, addFriend));
     }
     addFriend.setEnabled(!alreadyFriend && !incomingRequest && !outgoingRequest);
     JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, ChatTheme.SPACE_XS, 0));
@@ -467,6 +525,52 @@ public final class FriendRequestsSearchPanel extends JPanel {
     row.add(identity, BorderLayout.CENTER);
     row.add(actions, BorderLayout.EAST);
     return row;
+  }
+
+  private void sendFriendRequest(UserSummary user, JButton button) {
+    button.setEnabled(false);
+    searchFeedback.setText("Sending friend request to @" + user.username() + "...");
+    requestSender
+        .apply(ActionType.SEND_FRIEND_REQUEST, new FriendRequestTarget(user.userId()))
+        .whenComplete(
+            (response, error) ->
+                SwingUtilities.invokeLater(
+                    () -> {
+                      if (error != null || response == null || !response.success()) {
+                        button.setEnabled(true);
+                        searchFeedback.setText(
+                            failureMessage(response, "Could not send friend request."));
+                        return;
+                      }
+                      outgoingRequestUsernames.add(user.username());
+                      searchFeedback.setText("Friend request sent to @" + user.username() + ".");
+                      renderSearchResults();
+                    }));
+  }
+
+  /** Opens (or creates) the direct conversation on the server, then shows the chat. */
+  private void openDirectConversation(UserSummary user, JButton button) {
+    button.setEnabled(false);
+    searchFeedback.setText("Opening conversation with @" + user.username() + "...");
+    requestSender
+        .apply(ActionType.OPEN_DIRECT_CONVERSATION, new UserTarget(user.userId()))
+        .whenComplete(
+            (response, error) ->
+                SwingUtilities.invokeLater(
+                    () -> {
+                      button.setEnabled(true);
+                      if (error != null || response == null || !response.success()) {
+                        searchFeedback.setText(
+                            failureMessage(response, "Could not open the conversation."));
+                        return;
+                      }
+                      searchFeedback.setText(" ");
+                      openChatHandler.accept(user);
+                    }));
+  }
+
+  private static String failureMessage(ResponseEnvelope response, String fallback) {
+    return response != null && response.message() != null ? response.message() : fallback;
   }
 
   private UserSummary otherUser(
