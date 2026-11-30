@@ -1,15 +1,35 @@
 package com.chat.admin.view;
 
-import com.chat.common.ui.ChatTheme;
+import com.chat.admin.controller.AdminAuthController;
 import com.chat.admin.model.AdminMockDataStore;
 import com.chat.admin.model.AdminUser;
+import com.chat.admin.network.SocketClient;
+import com.chat.common.dto.ResponseEnvelope;
+import com.chat.common.dto.common.NumericFilter;
+import com.chat.common.dto.common.PageRequest;
+import com.chat.common.dto.common.PageResult;
+import com.chat.common.dto.common.SortSpec;
+import com.chat.common.dto.statistics.FriendStatistic;
+import com.chat.common.dto.statistics.FriendStatisticsRequest;
+import com.chat.common.enums.ActionType;
+import com.chat.common.enums.ComparisonOperator;
+import com.chat.common.enums.SortDirection;
+import com.chat.common.ui.ChatTheme;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.databind.json.JsonMapper;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.FlowLayout;
 import java.awt.GridLayout;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
@@ -20,6 +40,7 @@ import javax.swing.JTable;
 import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingConstants;
+import javax.swing.SwingUtilities;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.table.DefaultTableCellRenderer;
@@ -43,7 +64,12 @@ public final class FriendStatsPanel extends JPanel {
     "STATUS"
   };
 
-  private final AdminMockDataStore dataStore = AdminMockDataStore.getInstance();
+  private static final long RESPONSE_TIMEOUT_SECONDS = 5;
+
+  private final SocketClient socketClient;
+  private final ObjectMapper mapper;
+  private final AdminMockDataStore dataStore;
+
   private final JTextField nameSearchField =
       ChatTheme.createSearchField("Filter by full name or username...", 15);
   private final JComboBox<String> operatorCombo =
@@ -79,6 +105,19 @@ public final class FriendStatsPanel extends JPanel {
   private final JLabel footerSummaryLabel = new JLabel("Showing 0 user friend statistics records");
 
   public FriendStatsPanel() {
+    this(AdminAuthController.getSharedSocketClient());
+  }
+
+  public FriendStatsPanel(SocketClient socketClient) {
+    this.socketClient = socketClient;
+    this.mapper =
+        JsonMapper.builder()
+            .addModule(new JavaTimeModule())
+            .disable(DeserializationFeature.ADJUST_DATES_TO_CONTEXT_TIME_ZONE)
+            .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
+            .build();
+    this.dataStore = AdminMockDataStore.getInstance();
+
     setLayout(new BorderLayout(0, 14));
     setBackground(ChatTheme.CANVAS_BG);
 
@@ -101,52 +140,80 @@ public final class FriendStatsPanel extends JPanel {
     row.setOpaque(false);
 
     row.add(
-        AdminUIComponents.createKpiCard(
-            "Users Matching Filter",
+        createStatCard(
+            "MATCHED USER ACCOUNTS",
             matchedUsersValueLabel,
-            "Accounts matching name & friend threshold",
-            ChatTheme.PRIMARY));
+            ChatTheme.PRIMARY,
+            "Total accounts meeting the active filter criteria"));
     row.add(
-        AdminUIComponents.createKpiCard(
-            "Avg. Direct Friends",
+        createStatCard(
+            "AVG DIRECT FRIENDS",
             avgDirectFriendsValueLabel,
-            "Mean 1st-degree connections in result set",
-            ChatTheme.SUCCESS_DOT));
+            new Color(0x0D9488),
+            "Mean direct friends per matched account"));
     row.add(
-        AdminUIComponents.createKpiCard(
-            "Peak 2nd-Degree Network",
+        createStatCard(
+            "MAX EXTENDED REACH",
             maxExtendedReachValueLabel,
-            "Highest friends-of-friends count in view",
-            new Color(0x6366F1)));
+            new Color(0x7C3AED),
+            "Highest 2nd-degree friend network size in the cohort"));
+
     return row;
   }
 
+  private JPanel createStatCard(
+      String title, JLabel valueLabel, Color accentColor, String subtitle) {
+    JPanel card = ChatTheme.createCardPanel(new BorderLayout(0, 4));
+    card.setBorder(
+        BorderFactory.createCompoundBorder(
+            BorderFactory.createMatteBorder(0, 4, 0, 0, accentColor),
+            BorderFactory.createEmptyBorder(12, 14, 12, 14)));
+
+    JLabel titleLbl = new JLabel(title);
+    titleLbl.setFont(ChatTheme.FONT_SMALL);
+    titleLbl.setForeground(ChatTheme.TEXT_MUTED);
+
+    valueLabel.setFont(ChatTheme.FONT_TITLE);
+    valueLabel.setForeground(ChatTheme.TEXT_PRIMARY);
+
+    JLabel subLbl = new JLabel(subtitle);
+    subLbl.setFont(ChatTheme.FONT_SMALL);
+    subLbl.setForeground(ChatTheme.TEXT_SECONDARY);
+
+    card.add(titleLbl, BorderLayout.NORTH);
+    card.add(valueLabel, BorderLayout.CENTER);
+    card.add(subLbl, BorderLayout.SOUTH);
+    return card;
+  }
+
   private JPanel buildFilterToolbar() {
-    JPanel card = ChatTheme.createCardPanel(new BorderLayout(10, 6));
+    JPanel card = ChatTheme.createCardPanel(new BorderLayout());
 
-    JPanel leftControls = new JPanel(AdminUIComponents.createWrapFlowLayout(FlowLayout.LEFT, 8, 2));
-    leftControls.setOpaque(false);
+    JPanel controls = new JPanel(AdminUIComponents.createWrapFlowLayout(FlowLayout.LEFT, 10, 2));
+    controls.setOpaque(false);
 
-    JLabel nameLbl = new JLabel("Name:");
-    nameLbl.setFont(ChatTheme.FONT_BODY_BOLD);
-    nameLbl.setForeground(ChatTheme.TEXT_SECONDARY);
+    JLabel filterLbl = new JLabel("Filter:");
+    filterLbl.setFont(ChatTheme.FONT_BODY_BOLD);
+    filterLbl.setForeground(ChatTheme.TEXT_SECONDARY);
 
-    JLabel friendFilterLbl = new JLabel("Direct Friends:");
-    friendFilterLbl.setFont(ChatTheme.FONT_BODY_BOLD);
-    friendFilterLbl.setForeground(ChatTheme.TEXT_SECONDARY);
+    controls.add(filterLbl);
+    controls.add(nameSearchField);
 
-    thresholdField.setFont(ChatTheme.FONT_MONO);
-    thresholdField.putClientProperty("JTextField.placeholderText", "Count");
+    JLabel directLbl = new JLabel("Direct Friends:");
+    directLbl.setFont(ChatTheme.FONT_BODY_BOLD);
+    directLbl.setForeground(ChatTheme.TEXT_SECONDARY);
+    controls.add(directLbl);
+    controls.add(operatorCombo);
+
+    thresholdField.setFont(ChatTheme.FONT_BODY);
     thresholdField.setEnabled(false);
+    controls.add(thresholdField);
 
-    leftControls.add(nameLbl);
-    leftControls.add(nameSearchField);
-    leftControls.add(friendFilterLbl);
-    leftControls.add(operatorCombo);
-    leftControls.add(thresholdField);
+    controls.add(sortCombo);
 
-    JPanel rightControls = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 2));
-    rightControls.setOpaque(false);
+    JButton applyBtn = ChatTheme.createPrimaryButton("Apply Filter");
+    applyBtn.addActionListener(e -> applyFiltersAndRefresh(true));
+    controls.add(applyBtn);
 
     JButton resetBtn = ChatTheme.createSecondaryButton("Reset");
     resetBtn.addActionListener(
@@ -158,12 +225,9 @@ public final class FriendStatsPanel extends JPanel {
           sortCombo.setSelectedIndex(0);
           applyFiltersAndRefresh(false);
         });
+    controls.add(resetBtn);
 
-    rightControls.add(sortCombo);
-    rightControls.add(resetBtn);
-
-    card.add(leftControls, BorderLayout.CENTER);
-    card.add(rightControls, BorderLayout.EAST);
+    card.add(controls, BorderLayout.CENTER);
     return card;
   }
 
@@ -173,13 +237,13 @@ public final class FriendStatsPanel extends JPanel {
 
     AdminUIComponents.styleTable(friendStatsTable);
     friendStatsTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-    friendStatsTable.getColumnModel().getColumn(0).setPreferredWidth(130);
-    friendStatsTable.getColumnModel().getColumn(1).setPreferredWidth(155);
-    friendStatsTable.getColumnModel().getColumn(2).setPreferredWidth(200);
-    friendStatsTable.getColumnModel().getColumn(3).setPreferredWidth(150);
-    friendStatsTable.getColumnModel().getColumn(4).setPreferredWidth(135);
-    friendStatsTable.getColumnModel().getColumn(5).setPreferredWidth(210);
-    friendStatsTable.getColumnModel().getColumn(6).setPreferredWidth(100);
+    friendStatsTable.getColumnModel().getColumn(0).setPreferredWidth(120);
+    friendStatsTable.getColumnModel().getColumn(1).setPreferredWidth(140);
+    friendStatsTable.getColumnModel().getColumn(2).setPreferredWidth(170);
+    friendStatsTable.getColumnModel().getColumn(3).setPreferredWidth(135);
+    friendStatsTable.getColumnModel().getColumn(4).setPreferredWidth(130);
+    friendStatsTable.getColumnModel().getColumn(5).setPreferredWidth(160);
+    friendStatsTable.getColumnModel().getColumn(6).setPreferredWidth(95);
 
     DefaultTableCellRenderer metricRenderer =
         new DefaultTableCellRenderer() {
@@ -195,7 +259,7 @@ public final class FriendStatsPanel extends JPanel {
                 (JLabel)
                     super.getTableCellRendererComponent(
                         table, value, isSelected, hasFocus, row, column);
-            cell.setHorizontalAlignment(SwingConstants.CENTER);
+            cell.setHorizontalAlignment(SwingConstants.RIGHT);
             cell.setFont(ChatTheme.FONT_BODY_BOLD);
             if (!isSelected) {
               cell.setForeground(
@@ -308,16 +372,126 @@ public final class FriendStatsPanel extends JPanel {
     }
 
     String query =
-        nameSearchField.getText() == null ? "" : nameSearchField.getText().trim().toLowerCase();
+        nameSearchField.getText() == null ? "" : nameSearchField.getText().trim();
     int sortIdx = sortCombo.getSelectedIndex();
 
+    if (socketClient != null && socketClient.isConnected()) {
+      NumericFilter directFriendsFilter = null;
+      if (opIdx > 0 && threshold != null) {
+        ComparisonOperator op =
+            switch (opIdx) {
+              case 1 -> ComparisonOperator.EQ;
+              case 2 -> ComparisonOperator.GT;
+              case 3 -> ComparisonOperator.LT;
+              default -> ComparisonOperator.EQ;
+            };
+        directFriendsFilter = new NumericFilter(op, threshold);
+      }
+
+      SortSpec sortSpec =
+          switch (sortIdx) {
+            case 1 -> new SortSpec("name", SortDirection.DESC);
+            case 2 -> new SortSpec("createdAt", SortDirection.DESC);
+            case 3 -> new SortSpec("createdAt", SortDirection.ASC);
+            default -> new SortSpec("name", SortDirection.ASC);
+          };
+
+      FriendStatisticsRequest req =
+          new FriendStatisticsRequest(
+              query.isEmpty() ? null : query,
+              directFriendsFilter,
+              null,
+              sortSpec,
+              new PageRequest(0, 100));
+
+      socketClient
+          .sendAsync(ActionType.ADMIN_GET_FRIEND_STATISTICS, req)
+          .orTimeout(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+          .whenComplete(
+              (response, ex) ->
+                  SwingUtilities.invokeLater(
+                      () -> {
+                        if (ex != null) {
+                          footerSummaryLabel.setText("Error loading statistics: " + ex.getMessage());
+                          return;
+                        }
+                        if (response == null || !response.success() || response.data() == null) {
+                          String msg = response != null ? response.message() : "Unknown error";
+                          footerSummaryLabel.setText("Server error: " + msg);
+                          return;
+                        }
+                        try {
+                          PageResult<FriendStatistic> page =
+                              mapper.convertValue(
+                                  response.data(),
+                                  new TypeReference<PageResult<FriendStatistic>>() {});
+                          renderLiveStatistics(page);
+                        } catch (Exception parseEx) {
+                          footerSummaryLabel.setText("Data parsing error");
+                        }
+                      }));
+    } else {
+      renderMockStatistics(query, opIdx, threshold, sortIdx);
+    }
+  }
+
+  private void renderLiveStatistics(PageResult<FriendStatistic> page) {
+    tableModel.setRowCount(0);
+    int totalDirect = 0;
+    int maxSecondDegree = 0;
+    List<FriendStatistic> items = page.items() != null ? page.items() : List.of();
+
+    for (FriendStatistic stat : items) {
+      totalDirect += stat.directFriendCount();
+      if (stat.friendsOfFriendsCount() > maxSecondDegree) {
+        maxSecondDegree = stat.friendsOfFriendsCount();
+      }
+      String createdStr =
+          stat.accountCreatedAt() != null
+              ? stat.accountCreatedAt()
+                  .atZoneSameInstant(ZoneId.of("Asia/Ho_Chi_Minh"))
+                  .format(ChatTheme.DATETIME_FMT)
+              : "—";
+
+      tableModel.addRow(
+          new Object[] {
+            "@" + stat.user().username(),
+            stat.user().fullName(),
+            "—",
+            createdStr,
+            stat.directFriendCount() + " friends",
+            stat.friendsOfFriendsCount() + " network reach",
+            stat.user().accountStatus().name()
+          });
+    }
+
+    double avgDirect = items.isEmpty() ? 0.0 : (double) totalDirect / items.size();
+    matchedUsersValueLabel.setText(page.totalItems() + " users");
+    avgDirectFriendsValueLabel.setText(String.format("%.1f friends", avgDirect));
+    maxExtendedReachValueLabel.setText(maxSecondDegree + " connections");
+    footerSummaryLabel.setText(
+        "Showing "
+            + items.size()
+            + " of "
+            + page.totalItems()
+            + " accounts   |   Total Direct Friend Links: "
+            + totalDirect);
+
+    if (tableModel.getRowCount() > 0) {
+      friendStatsTable.setRowSelectionInterval(0, 0);
+    }
+  }
+
+  private void renderMockStatistics(
+      String query, int opIdx, Integer threshold, int sortIdx) {
     List<AdminUser> allUsers = dataStore.getUsers();
     List<AdminUser> filtered = new ArrayList<>();
+    String q = query == null ? "" : query.toLowerCase();
 
     for (AdminUser user : allUsers) {
-      if (!query.isEmpty()
-          && !user.getFullName().toLowerCase().contains(query)
-          && !user.getUsername().toLowerCase().contains(query)) {
+      if (!q.isEmpty()
+          && !user.getFullName().toLowerCase().contains(q)
+          && !user.getUsername().toLowerCase().contains(q)) {
         continue;
       }
       if (opIdx > 0 && threshold != null) {

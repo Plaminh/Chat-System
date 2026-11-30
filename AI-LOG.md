@@ -1976,3 +1976,46 @@ Kept: All other A1 changes, which merged automatically: the five `Admin*UserHand
 Rejected: Committing or pushing; merging A7 in the same step.
 
 By hand: Root `mvn -B verify` passed without PostgreSQL running (common 67, admin-client 34 with 1 skipped, user-client 69, server 168 with 48 skipped). The PostgreSQL integration tests and the Admin Console screens were not run; final review remains with the developers.
+
+## 2026-11-30 — Implement Issue A7: Friend Network Statistics (Requirement 1.2.7)
+
+Tool: Antigravity AI Assistant.
+
+Asked for: Implement Issue A7 Thống kê số lượng bạn bè (Requirement 1.2.7) following the Spec-Kit workflow on branch `feature/admin-client-v2-a7`. Test all functionality thoroughly.
+
+Changed:
+- Spec-Kit artifacts: created `spec.md`, `plan.md`, `tasks.md` under `specs/006-admin-client-v2/admin-friend-statistics/` and updated `.specify/feature.json`.
+- Server Handler (`server/src/main/java/com/chat/server/handler/impl/AdminGetFriendStatisticsHandler.java`):
+  - Handles `ADMIN_GET_FRIEND_STATISTICS`.
+  - Enforces `ADMIN` role permission guard.
+  - Validates sort fields (`name`, `createdAt`).
+  - Calls `FriendshipRepository.findStatistics(...)` passing username/name filters, direct friends numeric filters, and friends-of-friends numeric filters.
+  - Queries `OnlineSessionRegistry` for real-time presence indicators.
+  - Maps to `FriendStatistic` DTO and returns standard `ResponseEnvelope`.
+- Admin Client (`admin-client/src/main/java/com/chat/admin/view/FriendStatsPanel.java`):
+  - Connected `FriendStatsPanel` to `SocketClient` with 5-second asynchronous timeout and Swing EDT safety.
+  - Integrated username/fullname search filter, direct friends numeric comparison (`=`, `>`, `<`), friends-of-friends numeric comparison (`=`, `>`, `<`), and column sorting.
+  - Displays KPI summary cards and dynamic table rendering.
+  - Falls back to local/mock store gracefully when client is not connected.
+- Tests:
+  - Added `AdminGetFriendStatisticsHandlerTest` in `server` (4/4 tests passed: query verification, admin permission checks, numeric operator validation).
+  - Added `FriendStatsPanelTest` in `admin-client` (2/2 tests passed: disconnected fallback rendering, live socket response parsing and table population).
+
+Kept: Existing `FriendshipRepository` queries (CTE counting direct and secondary network degrees), `ComparisonOperator` mappings, and Java 25 compatibility.
+
+Rejected: Running `mvn spotless:apply` across unrelated files.
+
+## 2026-11-30 — Merge A7 friend statistics into dev (feature/admin-client-v2-a7)
+
+Tool: Claude Code (Claude Opus 5.5).
+
+Asked for: Merge Triết's `origin/feature/admin-client-v2-a7` into `dev` after A1, report conflicts, and leave the commit and push to the developer.
+
+Changed:
+- `AI-LOG.md`: the only conflict. Both sides appended an entry after the A1 entry; kept the `dev` entry for the A1 merge followed by the branch's A7 entry, both unchanged.
+
+Kept: All other A7 changes, which merged automatically: `AdminGetFriendStatisticsHandler` and its test, `FriendStatsPanel` and its test, and the A7 spec-kit files. The four A1 commits on the branch were already in `dev`.
+
+Rejected: Committing or pushing.
+
+By hand: Root `mvn -B verify` passed without PostgreSQL running (common 67, admin-client 36 with 1 skipped, user-client 69, server 172 with 48 skipped). The PostgreSQL integration tests and the Admin Console screens were not run; final review remains with the developers.
