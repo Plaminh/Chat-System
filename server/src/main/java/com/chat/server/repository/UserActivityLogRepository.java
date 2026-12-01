@@ -31,8 +31,8 @@ public class UserActivityLogRepository {
 
   /**
    * Per-user activity in {@code [:from, :to)}: app opens, distinct users chatted with directly and
-   * distinct groups chatted in. Every user with at least one event in the range is included,
-   * including locked and soft-deleted accounts.
+   * distinct groups chatted in. Every USER account with at least one event in the range is
+   * included, including locked and soft-deleted accounts; ADMIN accounts are excluded.
    */
   private static final String STATISTICS =
       "WITH counts AS (SELECT l.user_id,"
@@ -45,7 +45,7 @@ public class UserActivityLogRepository {
           + " GROUP BY l.user_id)"
           + ", s AS (SELECT u.user_id, u.username, u.full_name, u.account_status, u.created_at,"
           + " c.app_opens, c.chatted_users, c.chatted_groups"
-          + " FROM counts c JOIN users u ON u.user_id = c.user_id)";
+          + " FROM counts c JOIN users u ON u.user_id = c.user_id WHERE u.role = 'user')";
 
   private static final RowMapper<ActivityStatisticRow> STATISTIC =
       (rs, n) ->
