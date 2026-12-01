@@ -132,11 +132,17 @@ public final class LoginPanel extends JPanel {
         .whenComplete(
             (response, error) ->
                 SwingUtilities.invokeLater(
-                    () -> handleLoginResponse(response, error)));
-    Arrays.fill(passwordCopy, '\0');
+                    () -> {
+                      try {
+                        handleLoginResponse(response, error, passwordCopy);
+                      } finally {
+                        Arrays.fill(passwordCopy, '\0');
+                      }
+                    }));
   }
 
-  private void handleLoginResponse(ResponseEnvelope response, Throwable error) {
+  private void handleLoginResponse(
+      ResponseEnvelope response, Throwable error, char[] password) {
     signInButton.setEnabled(true);
     if (error != null) {
       showFeedback("Could not connect to the server.", ChatTheme.DANGER);
@@ -146,11 +152,13 @@ public final class LoginPanel extends JPanel {
       JsonNode user = response.data() == null ? null : response.data().get("user");
       if (user != null) {
         sessionState.signInAs(
+            user.path("userId").asLong(),
             user.path("username").asText(),
             user.path("fullName").asText(),
             usernameField.getText().trim().contains("@")
                 ? usernameField.getText().trim()
                 : sessionState.getProfile().email());
+        sessionState.setEncryptionPassword(password);
       } else {
         sessionState.signIn();
       }

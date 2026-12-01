@@ -101,6 +101,20 @@ public class ConversationRepository {
         .findFirst();
   }
 
+  /** Locks one group row while a membership or encryption epoch transition is in progress. */
+  public Optional<Conversation> lockGroup(long conversationId) {
+    return jdbc
+        .query(
+            "SELECT "
+                + Rows.CONVERSATION_COLUMNS
+                + " FROM conversations c"
+                + " WHERE c.conversation_id = :id AND c.conversation_type = 'group' FOR UPDATE",
+            Map.of("id", conversationId),
+            CONVERSATION)
+        .stream()
+        .findFirst();
+  }
+
   /** The direct conversation between the two users, if one exists. */
   public Optional<Conversation> findDirectBetween(long userA, long userB) {
     return jdbc

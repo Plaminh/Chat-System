@@ -96,6 +96,17 @@ public class UserRepository {
         .findFirst();
   }
 
+  /** Full account rows for a small, caller-supplied set of user IDs. */
+  public List<User> findByIds(List<Long> userIds) {
+    if (userIds.isEmpty()) {
+      return List.of();
+    }
+    return jdbc.query(
+        "SELECT " + COLUMNS + " FROM users u WHERE u.user_id IN (:ids)",
+        Map.of("ids", userIds),
+        USER);
+  }
+
   public Optional<User> findByUsername(String username) {
     return jdbc
         .query(

@@ -5,11 +5,14 @@ import com.chat.common.ui.ChatTheme;
 import com.chat.user.model.ChatMessage;
 import com.chat.user.model.GroupConversation;
 import com.chat.user.model.GroupMember;
+import com.chat.user.controller.GroupChatController;
+import com.chat.common.dto.chat.MessageInfo;
 import java.awt.BorderLayout;
 import java.awt.FlowLayout;
 import java.time.LocalDateTime;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.CompletionException;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JLabel;
@@ -21,8 +24,10 @@ import javax.swing.SwingConstants;
 public final class GroupChatPanel extends JPanel {
   private final GroupConversation group;
   private final String currentUsername;
+  private final GroupChatController remoteController;
   private final JPanel messageList = new JPanel();
   private final JPanel memberList = new JPanel();
+  private final JLabel groupNameLabel = new JLabel();
   private final JTextArea composer = new JTextArea(3, 32);
   private final JLabel feedbackLabel = new JLabel(" ", SwingConstants.LEFT);
   private final JLabel encryptionPlaceholder = new JLabel();
@@ -33,12 +38,21 @@ public final class GroupChatPanel extends JPanel {
       };
 
   public GroupChatPanel(GroupConversation group, String currentUsername) {
+    this(group, currentUsername, null);
+  }
+
+  public GroupChatPanel(
+      GroupConversation group, String currentUsername, GroupChatController remoteController) {
     super(new BorderLayout(ChatTheme.SPACE_MD, ChatTheme.SPACE_MD));
     this.group = Objects.requireNonNull(group, "group");
     this.currentUsername = Objects.requireNonNull(currentUsername, "currentUsername");
+    this.remoteController = remoteController;
     buildContent();
     renderMessages();
     renderMembers();
+    if (remoteController != null) {
+      refreshMessages();
+    }
   }
 
   JTextArea getComposer() {
@@ -61,6 +75,10 @@ public final class GroupChatPanel extends JPanel {
     return feedbackLabel;
   }
 
+  String getGroupId() {
+    return group.groupId();
+  }
+
   public void setBackHandler(Runnable backHandler) {
     this.backHandler = Objects.requireNonNull(backHandler, "backHandler");
   }
@@ -73,18 +91,107 @@ public final class GroupChatPanel extends JPanel {
       return;
     }
 
-    group.addMessage(
-        new ChatMessage(
-            UUID.randomUUID().toString(),
-            currentUsername,
-            content,
-            LocalDateTime.now(),
-            false,
-            false));
-    composer.setText("");
-    feedbackLabel.setText("Sample group messages are kept in this session only.");
-    feedbackLabel.setForeground(ChatTheme.TEXT_MUTED);
-    renderMessages();
+    if (remoteController == null) {
+      group.addMessage(
+          new ChatMessage(
+              UUID.randomUUID().toString(),
+              currentUsername,
+              content,
+              LocalDateTime.now(),
+              false,
+              false));
+      composer.setText("");
+      feedbackLabel.setText("Sample group messages are kept in this session only.");
+      feedbackLabel.setForeground(ChatTheme.TEXT_MUTED);
+      renderMessages();
+      return;
+    }
+    remoteController
+        .sendMessage(Long.parseLong(group.groupId()), content, group.encrypted())
+        .whenComplete(
+            (message, error) ->
+                javax.swing.SwingUtilities.invokeLater(
+                    () -> {
+                      if (error != null) {
+                        feedbackLabel.setText(failureMessage(error));
+                        feedbackLabel.setForeground(ChatTheme.DANGER);
+                        return;
+                      }
+                      addMessageIfMissing(message);
+                      composer.setText("");
+                      feedbackLabel.setText("Message sent.");
+                      feedbackLabel.setForeground(ChatTheme.SUCCESS);
+                      renderMessages();
+                    }));
+  }
+
+  public void receiveMessage(MessageInfo info) {
+    if (remoteController == null || info.conversationId() != Long.parseLong(group.groupId())) {
+      return;
+    }
+    remoteController
+        .decodeMessage(info.conversationId(), info)
+        .whenComplete(
+            (message, error) ->
+                javax.swing.SwingUtilities.invokeLater(
+                    () -> {
+                      if (error != null) {
+                        feedbackLabel.setText(failureMessage(error));
+                        feedbackLabel.setForeground(ChatTheme.DANGER);
+                        return;
+                      }
+                      addMessageIfMissing(message);
+                      renderMessages();
+                    }));
+  }
+
+  public void refreshMessages() {
+    if (remoteController == null) {
+      return;
+    }
+    remoteController
+        .loadMessages(Long.parseLong(group.groupId()))
+        .whenComplete(
+            (messages, error) ->
+                javax.swing.SwingUtilities.invokeLater(
+                    () -> {
+                      if (error != null) {
+                        feedbackLabel.setText(failureMessage(error));
+                        feedbackLabel.setForeground(ChatTheme.DANGER);
+                        return;
+                      }
+                      group.replaceMessages(messages);
+                      renderMessages();
+                    }));
+  }
+
+  public void refreshGroup() {
+    if (remoteController == null) {
+      return;
+    }
+    remoteController
+        .getGroup(Long.parseLong(group.groupId()))
+        .whenComplete(
+            (updated, error) ->
+                javax.swing.SwingUtilities.invokeLater(
+                    () -> {
+                      if (error != null) {
+                        feedbackLabel.setText(failureMessage(error));
+                        feedbackLabel.setForeground(ChatTheme.DANGER);
+                        return;
+                      }
+                      remoteController.replaceGroup(group, updated);
+                      groupNameLabel.setText(group.name());
+                      renderMembers();
+                      refreshMessages();
+                    }));
+  }
+
+  private void addMessageIfMissing(ChatMessage message) {
+    if (group.messages().stream()
+        .noneMatch(existing -> existing.messageId().equals(message.messageId()))) {
+      group.addMessage(message);
+    }
   }
 
   private void buildContent() {
@@ -100,32 +207,21 @@ public final class GroupChatPanel extends JPanel {
         BorderFactory.createMatteBorder(0, 0, 1, 0, ChatTheme.BORDER),
         BorderFactory.createEmptyBorder(ChatTheme.SPACE_MD, ChatTheme.SPACE_MD,
             ChatTheme.SPACE_MD, ChatTheme.SPACE_MD)));
-    JLabel groupName = new JLabel(group.name());
-    groupName.setFont(ChatTheme.FONT_SUBTITLE);
-    groupName.setForeground(ChatTheme.TEXT_PRIMARY);
+    groupNameLabel.setText(group.name());
+    groupNameLabel.setFont(ChatTheme.FONT_SUBTITLE);
+    groupNameLabel.setForeground(ChatTheme.TEXT_PRIMARY);
     encryptionPlaceholder.setText(
-        group.encrypted() ? "Encrypted Group (Prototype)" : "Standard Group");
+        group.encrypted() ? "End-to-end encrypted group" : "Standard Group");
     encryptionPlaceholder.setFont(ChatTheme.FONT_SMALL);
     encryptionPlaceholder.setForeground(
         group.encrypted() ? ChatTheme.PRIMARY : ChatTheme.TEXT_MUTED);
     JPanel groupInfo = new JPanel();
     groupInfo.setLayout(new javax.swing.BoxLayout(groupInfo, javax.swing.BoxLayout.Y_AXIS));
     groupInfo.setOpaque(false);
-    groupName.setAlignmentX(java.awt.Component.LEFT_ALIGNMENT);
+    groupNameLabel.setAlignmentX(java.awt.Component.LEFT_ALIGNMENT);
     encryptionPlaceholder.setAlignmentX(java.awt.Component.LEFT_ALIGNMENT);
-    groupInfo.add(groupName);
+    groupInfo.add(groupNameLabel);
     groupInfo.add(encryptionPlaceholder);
-    if (group.encrypted()) {
-      JLabel encryptionHint =
-          new JLabel(
-              "V1 display only; message encryption will be implemented in V2.");
-      encryptionHint.setFont(ChatTheme.FONT_SMALL);
-      encryptionHint.setForeground(ChatTheme.TEXT_MUTED);
-      encryptionHint.setAlignmentX(java.awt.Component.LEFT_ALIGNMENT);
-      encryptionHint.setToolTipText(
-          "Encryption is represented in this V1 prototype; message encryption will be implemented in V2.");
-      groupInfo.add(encryptionHint);
-    }
     header.add(groupInfo, BorderLayout.CENTER);
     JButton back = ChatTheme.createSecondaryButton("Back to Groups");
     back.addActionListener(event -> backHandler.run());
@@ -147,7 +243,8 @@ public final class GroupChatPanel extends JPanel {
         BorderFactory.createLineBorder(ChatTheme.BORDER),
         BorderFactory.createEmptyBorder(ChatTheme.SPACE_SM, ChatTheme.SPACE_SM,
             ChatTheme.SPACE_SM, ChatTheme.SPACE_SM)));
-    JButton send = ChatTheme.createPrimaryButton("Send Sample");
+    JButton send =
+        ChatTheme.createPrimaryButton(remoteController == null ? "Send Sample" : "Send");
     send.addActionListener(event -> sendSampleMessage());
     JPanel actionRow = new JPanel(new FlowLayout(FlowLayout.RIGHT));
     actionRow.setOpaque(false);
@@ -231,5 +328,14 @@ public final class GroupChatPanel extends JPanel {
     memberList.add(javax.swing.Box.createVerticalGlue());
     memberList.revalidate();
     memberList.repaint();
+  }
+
+  private static String failureMessage(Throwable error) {
+    Throwable cause = error;
+    while ((cause instanceof CompletionException || cause.getCause() != null)
+        && cause.getCause() != null) {
+      cause = cause.getCause();
+    }
+    return cause.getMessage() == null ? "The group request failed." : cause.getMessage();
   }
 }

@@ -20,6 +20,7 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JLabel;
@@ -32,6 +33,7 @@ public final class ProfileSettingsPanel extends JPanel {
   private final UserSessionState sessionState;
   private final SocketClient socketClient;
   private final BiFunction<ActionType, Object, CompletableFuture<ResponseEnvelope>> requestSender;
+  private final Consumer<char[]> vaultPasswordUpdater;
   private final JTextField fullNameField = ChatTheme.createTextField(24);
   private final JTextField usernameField = ChatTheme.createTextField(24);
   private final JTextField emailField = ChatTheme.createTextField(24);
@@ -63,10 +65,19 @@ public final class ProfileSettingsPanel extends JPanel {
       UserSessionState sessionState,
       SocketClient socketClient,
       BiFunction<ActionType, Object, CompletableFuture<ResponseEnvelope>> requestSender) {
+    this(sessionState, socketClient, requestSender, null);
+  }
+
+  ProfileSettingsPanel(
+      UserSessionState sessionState,
+      SocketClient socketClient,
+      BiFunction<ActionType, Object, CompletableFuture<ResponseEnvelope>> requestSender,
+      Consumer<char[]> vaultPasswordUpdater) {
     super(new BorderLayout(ChatTheme.SPACE_MD, ChatTheme.SPACE_MD));
     this.sessionState = Objects.requireNonNull(sessionState, "sessionState");
     this.socketClient = socketClient;
     this.requestSender = Objects.requireNonNull(requestSender, "requestSender");
+    this.vaultPasswordUpdater = vaultPasswordUpdater;
     buildContent();
     setEditableFieldsEnabled(false);
   }
@@ -330,7 +341,8 @@ public final class ProfileSettingsPanel extends JPanel {
   }
 
   private void showChangePasswordDialog() {
-    ChangePasswordDialog changePasswordDialog = new ChangePasswordDialog(socketClient);
+    ChangePasswordDialog changePasswordDialog =
+        new ChangePasswordDialog(socketClient, vaultPasswordUpdater);
     changePasswordDialog.createDialog(SwingUtilities.getWindowAncestor(this)).setVisible(true);
   }
 

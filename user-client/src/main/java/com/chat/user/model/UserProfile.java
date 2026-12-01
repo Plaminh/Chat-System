@@ -9,7 +9,18 @@ public record UserProfile(
     String email,
     String address,
     LocalDate dateOfBirth,
-    String gender) {
+    String gender,
+    long userId) {
+  public UserProfile(
+      String username,
+      String fullName,
+      String email,
+      String address,
+      LocalDate dateOfBirth,
+      String gender) {
+    this(username, fullName, email, address, dateOfBirth, gender, 0);
+  }
+
   public UserProfile {
     Objects.requireNonNull(username, "username");
     Objects.requireNonNull(fullName, "fullName");

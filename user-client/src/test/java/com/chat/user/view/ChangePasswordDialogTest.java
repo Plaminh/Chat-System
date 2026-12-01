@@ -1,5 +1,6 @@
 package com.chat.user.view;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -70,7 +71,29 @@ class ChangePasswordDialogTest {
   }
 
   @Test
+  void updatesLocalVaultPasswordOnlyAfterServerConfirmsChange() throws Exception {
+    AtomicReference<String> updatedValue = new AtomicReference<>();
+    AtomicReference<char[]> updatedBuffer = new AtomicReference<>();
+    ChangePasswordDialog dialog =
+        new ChangePasswordDialog(
+            request -> CompletableFuture.completedFuture(success()),
+            password -> {
+              updatedValue.set(new String(password));
+              updatedBuffer.set(password);
+            });
+    enterValidFields(dialog);
+
+    dialog.submitChange();
+    SwingUtilities.invokeAndWait(() -> {});
+
+    assertTrue(dialog.isChangeSubmitted());
+    assertEquals("new-password-123", updatedValue.get());
+    assertArrayEquals(new char[updatedBuffer.get().length], updatedBuffer.get());
+  }
+
+  @Test
   void showsTheInvalidCurrentPasswordResponseWithoutClaimingSuccess() throws Exception {
+    AtomicReference<char[]> updatedPassword = new AtomicReference<>();
     ChangePasswordDialog dialog =
         new ChangePasswordDialog(
             request ->
@@ -80,7 +103,8 @@ class ChangePasswordDialogTest {
                         false,
                         null,
                         ErrorCode.INVALID_CREDENTIALS,
-                        "Current password is incorrect.")));
+                        "Current password is incorrect.")),
+            updatedPassword::set);
     enterValidFields(dialog);
 
     dialog.submitChange();
@@ -88,6 +112,7 @@ class ChangePasswordDialogTest {
 
     assertFalse(dialog.isChangeSubmitted());
     assertEquals("Current password is incorrect.", dialog.getFeedbackLabel().getText());
+    assertNull(updatedPassword.get());
   }
 
   @Test

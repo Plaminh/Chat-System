@@ -1,6 +1,7 @@
 package com.chat.user.view;
 
 import com.chat.common.ui.ChatTheme;
+import com.chat.user.controller.GroupChatController;
 import com.chat.user.model.GroupConversation;
 import com.chat.user.model.GroupMember;
 import com.chat.user.model.UserProfile;
@@ -26,6 +27,7 @@ import javax.swing.JList;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextField;
+import java.util.concurrent.CompletionException;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingConstants;
 import javax.swing.WindowConstants;
@@ -34,7 +36,9 @@ public final class CreateGroupDialog extends JPanel {
   private final UserProfile creator;
   private final List<UserProfile> directory;
   private final Consumer<GroupConversation> createdHandler;
+  private final GroupChatController remoteController;
   private final JTextField groupNameField = ChatTheme.createTextField(28);
+  private final JTextField participantSearchField = ChatTheme.createTextField(24);
   private final JComboBox<String> encryptionModeCombo =
       ChatTheme.createComboBox(new String[] {"Standard Group", "Encrypted Group"});
   private final JList<UserProfile> participantList;
@@ -52,15 +56,33 @@ public final class CreateGroupDialog extends JPanel {
       List<UserProfile> directory,
       List<UserProfile> preselectedMembers,
       Consumer<GroupConversation> createdHandler) {
+    this(creator, directory, preselectedMembers, createdHandler, null);
+  }
+
+  public CreateGroupDialog(
+      UserProfile creator,
+      List<UserProfile> directory,
+      List<UserProfile> preselectedMembers,
+      Consumer<GroupConversation> createdHandler,
+      GroupChatController remoteController) {
     super(new BorderLayout(ChatTheme.SPACE_MD, ChatTheme.SPACE_MD));
     this.creator = Objects.requireNonNull(creator, "creator");
     this.directory = new ArrayList<>(Objects.requireNonNull(directory, "directory"));
     Objects.requireNonNull(preselectedMembers, "preselectedMembers");
     this.createdHandler = Objects.requireNonNull(createdHandler, "createdHandler");
+    this.remoteController = remoteController;
     List<UserProfile> selectableUsers =
         this.directory.stream()
             .filter(profile -> !profile.username().equalsIgnoreCase(creator.username()))
-            .toList();
+            .collect(java.util.stream.Collectors.toCollection(ArrayList::new));
+    for (UserProfile selected : preselectedMembers) {
+      if (selectableUsers.stream()
+          .noneMatch(
+              profile ->
+                  profile.username().equalsIgnoreCase(selected.username()))) {
+        selectableUsers.add(selected);
+      }
+    }
     participantList = new JList<>(selectableUsers.toArray(UserProfile[]::new));
     int[] selectedIndices =
         IntStream.range(0, selectableUsers.size())
@@ -123,6 +145,10 @@ public final class CreateGroupDialog extends JPanel {
     members.add(new GroupMember(creator, GroupMember.Role.ADMIN));
     selected.forEach(user -> members.add(new GroupMember(user, GroupMember.Role.MEMBER)));
     boolean encrypted = encryptionModeCombo.getSelectedIndex() == 1;
+    if (remoteController != null) {
+      createdHandlerAcceptRemote(name, selected, encrypted);
+      return;
+    }
     createdGroup =
         new GroupConversation(
             "group-" + UUID.randomUUID(), name, members, List.of(), encrypted);
@@ -131,6 +157,27 @@ public final class CreateGroupDialog extends JPanel {
     if (dialog != null) {
       dialog.dispose();
     }
+  }
+
+  private void createdHandlerAcceptRemote(
+      String name, List<UserProfile> selected, boolean encrypted) {
+    remoteController
+        .createGroup(name, selected, encrypted)
+        .whenComplete(
+            (created, error) ->
+                javax.swing.SwingUtilities.invokeLater(
+                    () -> {
+                      if (error != null) {
+                        showFeedback(failureMessage(error), ChatTheme.DANGER);
+                        return;
+                      }
+                      createdGroup = created;
+                      createdHandler.accept(created);
+                      showFeedback("Group created.", ChatTheme.SUCCESS);
+                      if (dialog != null) {
+                        dialog.dispose();
+                      }
+                    }));
   }
 
   private void buildContent() {
@@ -183,7 +230,18 @@ public final class CreateGroupDialog extends JPanel {
     groupSettings.add(encryptionModeGroup);
     JPanel participantGroup = new JPanel(new BorderLayout(ChatTheme.SPACE_XS, ChatTheme.SPACE_XS));
     participantGroup.setOpaque(false);
-    participantGroup.add(participantLabel, BorderLayout.NORTH);
+    JButton searchParticipants = ChatTheme.createSecondaryButton("Search");
+    searchParticipants.addActionListener(event -> searchParticipants());
+    participantSearchField.putClientProperty("JTextField.placeholderText", "Search username or name");
+    JPanel participantSearchRow = new JPanel(new BorderLayout(ChatTheme.SPACE_SM, 0));
+    participantSearchRow.setOpaque(false);
+    participantSearchRow.add(participantSearchField, BorderLayout.CENTER);
+    participantSearchRow.add(searchParticipants, BorderLayout.EAST);
+    JPanel participantHeader = new JPanel(new BorderLayout(ChatTheme.SPACE_XS, ChatTheme.SPACE_XS));
+    participantHeader.setOpaque(false);
+    participantHeader.add(participantLabel, BorderLayout.NORTH);
+    participantHeader.add(participantSearchRow, BorderLayout.SOUTH);
+    participantGroup.add(participantHeader, BorderLayout.NORTH);
     participantGroup.add(new JScrollPane(participantList), BorderLayout.CENTER);
     form.add(groupSettings, BorderLayout.NORTH);
     form.add(participantGroup, BorderLayout.CENTER);
@@ -192,7 +250,8 @@ public final class CreateGroupDialog extends JPanel {
     feedbackLabel.setForeground(ChatTheme.DANGER);
     JButton cancel = ChatTheme.createSecondaryButton("Cancel");
     cancel.addActionListener(event -> closeDialog());
-    JButton create = ChatTheme.createPrimaryButton("Create Sample Group");
+    JButton create = ChatTheme.createPrimaryButton(
+        remoteController == null ? "Create Sample Group" : "Create Group");
     create.addActionListener(event -> submitCreation());
     JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT));
     actions.setOpaque(false);
@@ -215,5 +274,42 @@ public final class CreateGroupDialog extends JPanel {
   private void showFeedback(String message, Color color) {
     feedbackLabel.setText(message);
     feedbackLabel.setForeground(color);
+  }
+
+  private void searchParticipants() {
+    if (remoteController == null) {
+      return;
+    }
+    String query = participantSearchField.getText().trim();
+    if (query.isEmpty()) {
+      showFeedback("Enter a username or name to search.", ChatTheme.DANGER);
+      return;
+    }
+    remoteController
+        .searchUsers(query)
+        .whenComplete(
+            (found, error) ->
+                javax.swing.SwingUtilities.invokeLater(
+                    () -> {
+                      if (error != null) {
+                        showFeedback(failureMessage(error), ChatTheme.DANGER);
+                        return;
+                      }
+                      List<UserProfile> selectable =
+                          found.stream()
+                              .filter(user -> user.userId() != creator.userId())
+                              .toList();
+                      participantList.setListData(selectable.toArray(UserProfile[]::new));
+                      showFeedback(selectable.size() + " users found.", ChatTheme.TEXT_MUTED);
+                    }));
+  }
+
+  private static String failureMessage(Throwable error) {
+    Throwable cause = error;
+    while ((cause instanceof CompletionException || cause.getCause() != null)
+        && cause.getCause() != null) {
+      cause = cause.getCause();
+    }
+    return cause.getMessage() == null ? "The group request failed." : cause.getMessage();
   }
 }

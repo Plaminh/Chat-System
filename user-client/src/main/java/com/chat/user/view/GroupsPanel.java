@@ -3,6 +3,7 @@ package com.chat.user.view;
 import com.chat.common.ui.ChatTheme;
 import com.chat.user.model.GroupConversation;
 import com.chat.user.model.UserProfile;
+import com.chat.user.controller.GroupChatController;
 import java.awt.BorderLayout;
 import java.awt.FlowLayout;
 import java.util.ArrayList;
@@ -11,6 +12,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.BiPredicate;
 import java.util.function.Consumer;
+import java.util.concurrent.CompletionException;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JLabel;
@@ -27,6 +29,7 @@ public final class GroupsPanel extends JPanel {
   private final BiPredicate<GroupConversation, GroupMembersDialog.MemberAction>
       memberConfirmationHandler;
   private final Consumer<GroupConversation> openChatHandler;
+  private final GroupChatController remoteController;
   private final JPanel groupList = new JPanel();
 
   public GroupsPanel(
@@ -36,6 +39,24 @@ public final class GroupsPanel extends JPanel {
       Set<String> blockedUsernames,
       BiPredicate<GroupConversation, GroupMembersDialog.MemberAction> memberConfirmationHandler,
       Consumer<GroupConversation> openChatHandler) {
+    this(
+        currentUser,
+        groups,
+        directory,
+        blockedUsernames,
+        memberConfirmationHandler,
+        openChatHandler,
+        null);
+  }
+
+  public GroupsPanel(
+      UserProfile currentUser,
+      List<GroupConversation> groups,
+      List<UserProfile> directory,
+      Set<String> blockedUsernames,
+      BiPredicate<GroupConversation, GroupMembersDialog.MemberAction> memberConfirmationHandler,
+      Consumer<GroupConversation> openChatHandler,
+      GroupChatController remoteController) {
     super(new BorderLayout(ChatTheme.SPACE_MD, ChatTheme.SPACE_MD));
     this.currentUser = Objects.requireNonNull(currentUser, "currentUser");
     this.groups = new ArrayList<>(Objects.requireNonNull(groups, "groups"));
@@ -44,8 +65,12 @@ public final class GroupsPanel extends JPanel {
     this.memberConfirmationHandler =
         Objects.requireNonNull(memberConfirmationHandler, "memberConfirmationHandler");
     this.openChatHandler = Objects.requireNonNull(openChatHandler, "openChatHandler");
+    this.remoteController = remoteController;
     buildContent();
     renderGroups();
+    if (remoteController != null) {
+      refreshGroups();
+    }
   }
 
   public static List<GroupConversation> createSampleGroups(
@@ -86,6 +111,30 @@ public final class GroupsPanel extends JPanel {
     renderGroups();
   }
 
+  public void refreshGroups() {
+    if (remoteController == null) {
+      return;
+    }
+    remoteController
+        .listGroups()
+        .whenComplete(
+            (found, error) ->
+                javax.swing.SwingUtilities.invokeLater(
+                    () -> {
+                      if (error != null) {
+                        JOptionPane.showMessageDialog(
+                            this,
+                            failureMessage(error),
+                            "Could not load groups",
+                            JOptionPane.ERROR_MESSAGE);
+                        return;
+                      }
+                      groups.clear();
+                      groups.addAll(found);
+                      renderGroups();
+                    }));
+  }
+
   public void startGroupCreationWith(UserProfile selectedMember) {
     openCreateDialog(List.of(Objects.requireNonNull(selectedMember, "selectedMember")));
   }
@@ -120,7 +169,12 @@ public final class GroupsPanel extends JPanel {
     List<UserProfile> allowedDirectory =
         directory.stream().filter(profile -> !isBlocked(profile.username())).toList();
     CreateGroupDialog dialog =
-        new CreateGroupDialog(currentUser, allowedDirectory, preselectedMembers, this::addGroup);
+        new CreateGroupDialog(
+            currentUser,
+            allowedDirectory,
+            preselectedMembers,
+            this::addGroup,
+            remoteController);
     dialog.createDialog(javax.swing.SwingUtilities.getWindowAncestor(this)).setVisible(true);
   }
 
@@ -154,11 +208,17 @@ public final class GroupsPanel extends JPanel {
     members.addActionListener(event -> openMembersDialog(group));
     JButton rename = ChatTheme.createSecondaryButton("Rename");
     rename.addActionListener(event -> promptRename(group));
+    rename.setEnabled(remoteController == null || isCurrentUserAdmin(group));
+    JButton leave = ChatTheme.createDangerButton("Leave");
+    leave.addActionListener(event -> leaveGroup(group));
     JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT));
     actions.setOpaque(false);
     actions.add(chat);
     actions.add(members);
     actions.add(rename);
+    if (remoteController != null) {
+      actions.add(leave);
+    }
     row.add(info, BorderLayout.CENTER);
     row.add(actions, BorderLayout.EAST);
     return row;
@@ -170,7 +230,8 @@ public final class GroupsPanel extends JPanel {
             group,
             currentUser,
             directory.stream().filter(profile -> !isBlocked(profile.username())).toList(),
-            (member, action) -> memberConfirmationHandler.test(group, action));
+            (member, action) -> memberConfirmationHandler.test(group, action),
+            remoteController);
     dialog.createDialog(javax.swing.SwingUtilities.getWindowAncestor(this)).setVisible(true);
   }
 
@@ -181,6 +242,27 @@ public final class GroupsPanel extends JPanel {
       return;
     }
     try {
+      if (remoteController != null) {
+        remoteController
+            .renameGroup(Long.parseLong(group.groupId()), name)
+            .whenComplete(
+                (updated, error) ->
+                    javax.swing.SwingUtilities.invokeLater(
+                        () -> {
+                          if (error != null) {
+                            JOptionPane.showMessageDialog(
+                                this,
+                                failureMessage(error),
+                                "Could not rename group",
+                                JOptionPane.ERROR_MESSAGE);
+                            return;
+                          }
+                          remoteController.replaceGroup(group, updated);
+                          group.rename(updated.name());
+                          renderGroups();
+                        }));
+        return;
+      }
       renameGroup(group, name);
     } catch (IllegalArgumentException exception) {
       JOptionPane.showMessageDialog(
@@ -190,5 +272,50 @@ public final class GroupsPanel extends JPanel {
 
   private boolean isBlocked(String username) {
     return blockedUsernames.stream().anyMatch(blocked -> blocked.equalsIgnoreCase(username));
+  }
+
+  private boolean isCurrentUserAdmin(GroupConversation group) {
+    return group.members().stream()
+        .anyMatch(
+            member ->
+                member.user().username().equalsIgnoreCase(currentUser.username())
+                    && member.role() == com.chat.user.model.GroupMember.Role.ADMIN);
+  }
+
+  private void leaveGroup(GroupConversation group) {
+    if (JOptionPane.showConfirmDialog(
+            this,
+            "Leave the group \"" + group.name() + "\"?",
+            "Leave Group",
+            JOptionPane.YES_NO_OPTION)
+        != JOptionPane.YES_OPTION) {
+      return;
+    }
+    remoteController
+        .leaveGroup(Long.parseLong(group.groupId()))
+        .whenComplete(
+            (ignored, error) ->
+                javax.swing.SwingUtilities.invokeLater(
+                    () -> {
+                      if (error != null) {
+                        JOptionPane.showMessageDialog(
+                            this,
+                            failureMessage(error),
+                            "Could not leave group",
+                            JOptionPane.ERROR_MESSAGE);
+                        return;
+                      }
+                      groups.remove(group);
+                      renderGroups();
+                    }));
+  }
+
+  private static String failureMessage(Throwable error) {
+    Throwable cause = error;
+    while ((cause instanceof CompletionException || cause.getCause() != null)
+        && cause.getCause() != null) {
+      cause = cause.getCause();
+    }
+    return cause.getMessage() == null ? "The group request failed." : cause.getMessage();
   }
 }

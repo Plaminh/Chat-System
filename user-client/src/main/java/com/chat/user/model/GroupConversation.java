@@ -32,8 +32,8 @@ public final class GroupConversation {
     rename(name);
     this.members.addAll(Objects.requireNonNull(members, "members"));
     this.messages.addAll(Objects.requireNonNull(messages, "messages"));
-    if (this.members.size() < 2) {
-      throw new IllegalArgumentException("A group needs at least one participant besides its creator");
+    if (this.members.isEmpty()) {
+      throw new IllegalArgumentException("A group must have at least one active member");
     }
     Set<String> usernames = new HashSet<>();
     for (GroupMember member : this.members) {
@@ -102,6 +102,35 @@ public final class GroupConversation {
 
   public void addMessage(ChatMessage message) {
     messages.add(Objects.requireNonNull(message, "message"));
+  }
+
+  public void replaceMembers(List<GroupMember> nextMembers) {
+    Objects.requireNonNull(nextMembers, "nextMembers");
+    if (nextMembers.isEmpty()) {
+      throw new IllegalArgumentException("A group must have at least one active member");
+    }
+    Set<String> usernames = new HashSet<>();
+    for (GroupMember member : nextMembers) {
+      if (!usernames.add(member.user().username().toLowerCase(java.util.Locale.ROOT))) {
+        throw new IllegalArgumentException("Group members must have unique usernames");
+      }
+    }
+    members.clear();
+    members.addAll(nextMembers);
+  }
+
+  public void replaceMessages(List<ChatMessage> nextMessages) {
+    messages.clear();
+    messages.addAll(Objects.requireNonNull(nextMessages, "nextMessages"));
+  }
+
+  public void updateFrom(GroupConversation other) {
+    Objects.requireNonNull(other, "other");
+    if (!groupId.equals(other.groupId) || encrypted != other.encrypted) {
+      throw new IllegalArgumentException("Cannot replace a different group or encryption mode");
+    }
+    rename(other.name);
+    replaceMembers(other.members);
   }
 
   private GroupMember findMember(String username) {

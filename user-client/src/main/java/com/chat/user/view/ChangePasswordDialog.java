@@ -14,6 +14,7 @@ import java.util.Arrays;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
+import java.util.function.Consumer;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JDialog;
@@ -31,21 +32,34 @@ public final class ChangePasswordDialog extends JPanel {
   private final JLabel feedbackLabel = new JLabel(" ", SwingConstants.CENTER);
   private final JButton submitButton = ChatTheme.createPrimaryButton("Change Password");
   private final Function<PasswordChangeRequest, CompletableFuture<ResponseEnvelope>> requestSender;
+  private final Consumer<char[]> vaultPasswordUpdater;
   private JDialog dialog;
   private boolean requestInProgress;
   private boolean changeSubmitted;
 
   public ChangePasswordDialog(SocketClient socketClient) {
+    this(socketClient, null);
+  }
+
+  ChangePasswordDialog(SocketClient socketClient, Consumer<char[]> vaultPasswordUpdater) {
     this(
         request ->
             Objects.requireNonNull(socketClient, "socketClient")
-                .sendAsync(ActionType.CHANGE_PASSWORD, request));
+                .sendAsync(ActionType.CHANGE_PASSWORD, request),
+        vaultPasswordUpdater);
   }
 
   ChangePasswordDialog(
       Function<PasswordChangeRequest, CompletableFuture<ResponseEnvelope>> requestSender) {
+    this(requestSender, null);
+  }
+
+  ChangePasswordDialog(
+      Function<PasswordChangeRequest, CompletableFuture<ResponseEnvelope>> requestSender,
+      Consumer<char[]> vaultPasswordUpdater) {
     super(new BorderLayout());
     this.requestSender = Objects.requireNonNull(requestSender, "requestSender");
+    this.vaultPasswordUpdater = vaultPasswordUpdater;
     buildContent();
   }
 
@@ -111,6 +125,8 @@ public final class ChangePasswordDialog extends JPanel {
 
     PasswordChangeRequest request =
         new PasswordChangeRequest(new String(current), new String(next));
+    char[] passwordForVault =
+        vaultPasswordUpdater == null ? null : Arrays.copyOf(next, next.length);
     clearPasswordFields(current, next, confirmation);
     requestInProgress = true;
     setPasswordFieldsEnabled(false);
@@ -121,15 +137,17 @@ public final class ChangePasswordDialog extends JPanel {
     try {
       pending = requestSender.apply(request);
     } catch (RuntimeException exception) {
-      SwingUtilities.invokeLater(() -> handleResponse(null, exception));
+      SwingUtilities.invokeLater(() -> handleResponse(null, exception, passwordForVault));
       return;
     }
     if (pending == null) {
-      SwingUtilities.invokeLater(() -> handleResponse(null, new IllegalStateException()));
+      SwingUtilities.invokeLater(
+          () -> handleResponse(null, new IllegalStateException(), passwordForVault));
       return;
     }
     pending.whenComplete(
-        (response, error) -> SwingUtilities.invokeLater(() -> handleResponse(response, error)));
+        (response, error) ->
+            SwingUtilities.invokeLater(() -> handleResponse(response, error, passwordForVault)));
   }
 
   private void buildContent() {
@@ -209,15 +227,18 @@ public final class ChangePasswordDialog extends JPanel {
     confirmPasswordField.setEnabled(enabled);
   }
 
-  private void handleResponse(ResponseEnvelope response, Throwable error) {
+  private void handleResponse(
+      ResponseEnvelope response, Throwable error, char[] passwordForVault) {
     requestInProgress = false;
     setPasswordFieldsEnabled(true);
     submitButton.setEnabled(true);
     if (error != null || response == null) {
+      clearVaultPassword(passwordForVault);
       showFeedback("Could not change password. Please try again later.", ChatTheme.DANGER);
       return;
     }
     if (!response.success()) {
+      clearVaultPassword(passwordForVault);
       showFeedback(
           response.message() == null || response.message().isBlank()
               ? "Could not change password."
@@ -226,8 +247,27 @@ public final class ChangePasswordDialog extends JPanel {
       return;
     }
 
+    if (passwordForVault != null) {
+      try {
+        vaultPasswordUpdater.accept(passwordForVault);
+      } catch (RuntimeException exception) {
+        clearVaultPassword(passwordForVault);
+        showFeedback(
+            "Password changed, but local encryption keys could not be updated: "
+                + exception.getMessage(),
+            ChatTheme.DANGER);
+        return;
+      }
+      clearVaultPassword(passwordForVault);
+    }
     changeSubmitted = true;
     showFeedback("Password changed successfully.", ChatTheme.SUCCESS);
+  }
+
+  private void clearVaultPassword(char[] password) {
+    if (password != null) {
+      Arrays.fill(password, '\0');
+    }
   }
 
   private void showFeedback(String message, Color color) {

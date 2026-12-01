@@ -24,6 +24,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Map;
+import java.util.List;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -122,6 +123,11 @@ public final class SocketClient implements AutoCloseable {
     public <T> PageResult<T> decodePage(JsonNode data, Class<T> itemType) throws JsonProcessingException {
         return mapper.treeToValue(
                 data, mapper.getTypeFactory().constructParametricType(PageResult.class, itemType));
+    }
+
+    public <T> List<T> decodeList(JsonNode data, Class<T> itemType) throws JsonProcessingException {
+        return mapper.treeToValue(
+                data, mapper.getTypeFactory().constructCollectionType(List.class, itemType));
     }
 
     private void listenLoop() {

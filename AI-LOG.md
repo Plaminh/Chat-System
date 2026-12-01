@@ -2168,3 +2168,19 @@ Changed:
 Kept: protocol, server, and database unchanged.
 
 By hand: Probe runs (hit older than the loaded page and inside it, with immediate and 400 ms history responses) now leave the hit in view; opening a conversation normally and receiving a live message still end at the newest message. `user-client` tests passed (79), and file-scoped `spotless:check` passed for the changed files.
+
+## 2026-12-01 — U12: group chat and end-to-end encryption
+
+Tool: AI assistant using Copilot SDK in VS Code.
+
+Asked for: Implement U12 group creation/management, group messaging, encrypted groups, and provide `huongdan.md` for developer-led manual verification. The user explicitly deferred screenshots, merging, committing, and pushing until after their own testing.
+
+Changed:
+- Server: registered the group action handler; implemented group/member/role and encryption-key actions using the existing repositories; added group-message persistence and realtime fan-out.
+- User client: connected Groups, group-member management, and group chat screens to `SocketClient`; added a local encrypted key vault, group message encryption/decryption, public-key registration, key envelopes, and rotation handling. Changing the account password also re-protects the local vault without replacing its identity or group keys.
+- Tests: added focused server authorization/validation and realtime delivery tests, client crypto/vault-password-rotation coverage, and a password-change UI callback test.
+- Documentation: added Vietnamese manual test steps in `huongdan.md`.
+
+Kept: The four Maven modules, `common` DTOs/actions, PostgreSQL schema, and current branch; no commit or push was made.
+
+By hand: Focused U12/client wiring tests passed (31 tests total) with `-Dnet.bytebuddy.experimental=true` for Mockito on Java 25. Final root `mvn clean verify -Dnet.bytebuddy.experimental=true` passed: `common` 67 tests, `admin-client` 48 (1 skipped), `user-client` 83, and `server` 209 (63 skipped). Root `mvn spotless:check` reports formatting violations outside the changed U12 Java files; file-scoped Spotless checks passed for all changed Java files. No broad formatting changes were applied. This does not constitute live PostgreSQL or multi-client manual verification; the user should run those steps before requesting commit/push.

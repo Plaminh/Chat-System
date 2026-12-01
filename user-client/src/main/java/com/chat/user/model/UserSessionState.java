@@ -5,6 +5,8 @@ import java.util.Objects;
 
 public final class UserSessionState {
   private UserProfile profile;
+  private long userId;
+  private char[] encryptionPassword;
   private boolean signedIn;
 
   public UserSessionState(UserProfile profile) {
@@ -35,6 +37,11 @@ public final class UserSessionState {
   }
 
   public void signInAs(String username, String fullName, String email) {
+    signInAs(0, username, fullName, email);
+  }
+
+  public void signInAs(long userId, String username, String fullName, String email) {
+    this.userId = userId;
     profile =
         new UserProfile(
             username,
@@ -42,15 +49,54 @@ public final class UserSessionState {
             email,
             profile.address(),
             profile.dateOfBirth(),
-            profile.gender());
+            profile.gender(),
+            userId);
     signedIn = true;
+  }
+
+  public long getUserId() {
+    return userId;
+  }
+
+  public void setEncryptionPassword(char[] password) {
+    clearEncryptionPassword();
+    encryptionPassword = password.clone();
+  }
+
+  public char[] takeEncryptionPassword() {
+    if (encryptionPassword == null) {
+      return new char[0];
+    }
+    char[] password = encryptionPassword;
+    encryptionPassword = null;
+    return password;
   }
 
   public void signOut() {
     signedIn = false;
+    userId = 0;
+    clearEncryptionPassword();
   }
 
   public void updateProfile(UserProfile profile) {
-    this.profile = Objects.requireNonNull(profile, "profile");
+    UserProfile updated = Objects.requireNonNull(profile, "profile");
+    this.profile =
+        updated.userId() > 0 || userId <= 0
+            ? updated
+            : new UserProfile(
+                updated.username(),
+                updated.fullName(),
+                updated.email(),
+                updated.address(),
+                updated.dateOfBirth(),
+                updated.gender(),
+                userId);
+  }
+
+  private void clearEncryptionPassword() {
+    if (encryptionPassword != null) {
+      java.util.Arrays.fill(encryptionPassword, '\0');
+      encryptionPassword = null;
+    }
   }
 }

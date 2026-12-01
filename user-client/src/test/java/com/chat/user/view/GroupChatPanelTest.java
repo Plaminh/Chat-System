@@ -1,6 +1,7 @@
 package com.chat.user.view;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.chat.user.model.GroupConversation;
@@ -28,14 +29,14 @@ class GroupChatPanelTest {
   }
 
   @Test
-  void encryptedGroupDisplaysPrototypeModeAndV2Disclaimer() {
+  void encryptedGroupShowsEndToEndEncryptionStatus() {
     GroupConversation group = createGroup(true);
     GroupChatPanel panel = new GroupChatPanel(group, "creator");
 
     String panelText = collectLabelText(panel);
-    assertEquals("Encrypted Group (Prototype)", panel.getEncryptionPlaceholder().getText());
-    assertTrue(panelText.contains("V1 display only"));
-    assertTrue(panelText.contains("encryption will be implemented in V2"));
+    assertEquals("End-to-end encrypted group", panel.getEncryptionPlaceholder().getText());
+    assertTrue(panelText.contains("End-to-end encrypted group"));
+    assertFalse(panelText.contains("V1 display only"));
   }
 
   @Test

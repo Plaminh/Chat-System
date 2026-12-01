@@ -52,8 +52,10 @@ public class ActionDispatcher {
         this.mapper = mapper;
         if (handlerList != null) {
             for (ActionHandler handler : handlerList) {
-                if (handler.action() != null) {
-                    handlers.put(handler.action(), handler);
+                for (ActionType action : handler.actions()) {
+                    if (action != null) {
+                        handlers.put(action, handler);
+                    }
                 }
             }
         }

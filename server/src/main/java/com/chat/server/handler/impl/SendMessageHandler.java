@@ -14,6 +14,9 @@ import com.chat.common.exception.ProtocolValidationException;
 import com.chat.common.protocol.ProtocolValidator;
 import com.chat.server.handler.ActionHandler;
 import com.chat.server.model.MessageView;
+import com.chat.server.model.EncryptedPayload;
+import com.chat.server.model.ConversationKeyVersion;
+import com.chat.server.repository.ConversationKeyRepository;
 import com.chat.server.repository.ConversationMemberRepository;
 import com.chat.server.repository.ConversationRepository;
 import com.chat.server.repository.MessageRepository;
@@ -32,6 +35,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class SendMessageHandler implements ActionHandler {
   private final ObjectMapper mapper;
   private final ConversationRepository conversations;
+  private final ConversationKeyRepository conversationKeys;
   private final ConversationMemberRepository members;
   private final MessageRepository messages;
   private final UserActivityLogRepository activityLogs;
@@ -42,6 +46,7 @@ public class SendMessageHandler implements ActionHandler {
   public SendMessageHandler(
       ObjectMapper mapper,
       ConversationRepository conversations,
+      ConversationKeyRepository conversationKeys,
       ConversationMemberRepository members,
       MessageRepository messages,
       UserActivityLogRepository activityLogs,
@@ -50,6 +55,7 @@ public class SendMessageHandler implements ActionHandler {
       OnlineSessionRegistry sessions) {
     this.mapper = mapper;
     this.conversations = conversations;
+    this.conversationKeys = conversationKeys;
     this.members = members;
     this.messages = messages;
     this.activityLogs = activityLogs;
@@ -81,20 +87,75 @@ public class SendMessageHandler implements ActionHandler {
         ProtocolValidator.decodePayload(mapper, request, SendMessageRequest.class);
     long senderId = session.getUserId();
     long conversationId = payload.conversationId();
+    var conversation = conversations.findById(conversationId).orElse(null);
+    if (conversation == null) {
+      return SocialSummarySupport.error(
+          request, ErrorCode.INVALID_MEMBERSHIP, "Conversation was not found");
+    }
+    if (conversation.type() == ConversationType.GROUP) {
+      conversation = conversations.lockGroup(conversationId).orElse(null);
+      if (conversation == null) {
+        return SocialSummarySupport.error(
+            request, ErrorCode.INVALID_MEMBERSHIP, "Group conversation was not found");
+      }
+    }
     if (members.findActive(conversationId, senderId).isEmpty()) {
       return SocialSummarySupport.error(
           request, ErrorCode.INVALID_MEMBERSHIP, "Active conversation membership is required");
     }
-    var conversation = conversations.findById(conversationId).orElse(null);
-    if (conversation == null || conversation.type() != ConversationType.DIRECT) {
-      return SocialSummarySupport.error(
-          request, ErrorCode.INVALID_MEMBERSHIP, "Direct conversation membership is required");
+
+    if (conversation.type() == ConversationType.GROUP) {
+      if (conversation.encryptionEnabled()) {
+        if (payload.encryptedContent() == null) {
+          return SocialSummarySupport.error(
+              request, ErrorCode.ENCRYPTION_REQUIRED, "Encrypted groups require ciphertext");
+        }
+        ConversationKeyVersion active =
+            conversationKeys.findActiveVersion(conversationId).orElse(null);
+        if (active == null || active.keyVersion() != payload.encryptedContent().keyVersion()) {
+          return SocialSummarySupport.error(
+              request, ErrorCode.KEY_ROTATION_REQUIRED, "The group key must be rotated before sending");
+        }
+      } else if (payload.encryptedContent() != null) {
+        return SocialSummarySupport.error(
+            request, ErrorCode.ENCRYPTION_REQUIRED, "This group accepts plaintext messages only");
+      }
+
+      long messageId;
+      if (payload.encryptedContent() == null) {
+        messageId = messages.insertPlain(conversationId, senderId, payload.body());
+      } else {
+        var encrypted = payload.encryptedContent();
+        messageId =
+            messages.insertEncrypted(
+                conversationId,
+                senderId,
+                new EncryptedPayload(
+                    encrypted.keyVersion(),
+                    encrypted.ciphertext(),
+                    encrypted.nonce(),
+                    encrypted.authenticationTag()));
+      }
+      conversations.touch(conversationId);
+      activityLogs.recordGroupChat(senderId, conversationId);
+      MessageView saved =
+          messages
+              .findVisible(messageId, senderId)
+              .orElseThrow(() -> new IllegalStateException("Inserted message is not visible"));
+      MessageInfo message = ChatHandlerSupport.toMessageInfo(saved, sessions);
+      EventEnvelope event =
+          new EventEnvelope(
+              UUID.randomUUID().toString(),
+              MessageType.GROUP_MESSAGE_RECEIVED,
+              mapper.valueToTree(new MessageEvent(message)));
+      List<Long> recipientIds = members.findActiveMemberIds(conversationId);
+      SocialSummarySupport.afterCommit(() -> sessions.sendToUsers(recipientIds, event));
+      return new ResponseEnvelope(request.requestId(), true, mapper.valueToTree(message), null, null);
     }
+
     if (payload.encryptedContent() != null) {
       return SocialSummarySupport.error(
-          request,
-          ErrorCode.ENCRYPTION_REQUIRED,
-          "Direct conversations accept plaintext messages only");
+          request, ErrorCode.ENCRYPTION_REQUIRED, "Direct conversations accept plaintext messages only");
     }
 
     List<Long> participantIds = members.findActiveMemberIds(conversationId);

@@ -9,6 +9,9 @@ import com.chat.common.dto.common.PageRequest;
 import com.chat.common.dto.common.PageResult;
 import com.chat.common.dto.event.FriendRequestEvent;
 import com.chat.common.dto.event.MessageEvent;
+import com.chat.common.dto.event.GroupMembershipEvent;
+import com.chat.common.dto.event.GroupRoleEvent;
+import com.chat.common.dto.event.GroupKeyRotationEvent;
 import com.chat.common.dto.social.FriendRequestInfo;
 import com.chat.common.dto.social.PresenceUpdate;
 import com.chat.common.dto.user.UserSummary;
@@ -27,6 +30,8 @@ import com.chat.user.model.FriendEntry;
 import com.chat.user.model.GroupConversation;
 import com.chat.user.model.UserProfile;
 import com.chat.user.model.UserSessionState;
+import com.chat.user.controller.GroupChatController;
+import com.chat.user.crypto.GroupCryptoManager;
 import com.chat.user.network.SocketClient;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import java.awt.BorderLayout;
@@ -73,6 +78,7 @@ public final class UserMainFrame extends JPanel {
 
   private final UserSessionState sessionState;
   private final SocketClient socketClient;
+  private final GroupChatController groupChatController;
   private final CardLayout cardLayout = new CardLayout();
   private final JPanel cardContainer = new JPanel(cardLayout);
   private final UserNavigationSidebar navigationSidebar;
@@ -87,6 +93,7 @@ public final class UserMainFrame extends JPanel {
   private FriendsPanel friendsPanel;
   private FriendRequestsSearchPanel friendRequestsPanel;
   private GroupsPanel groupsPanel;
+  private GroupChatPanel activeGroupChat;
   private Destination activeDestination;
   private Runnable signOutHandler = () -> {};
 
@@ -103,6 +110,7 @@ public final class UserMainFrame extends JPanel {
     super(new BorderLayout());
     this.sessionState = Objects.requireNonNull(sessionState, "sessionState");
     this.socketClient = socketClient;
+    this.groupChatController = createGroupChatController(sessionState, socketClient);
     this.signOutHandler = Objects.requireNonNull(signOutHandler, "signOutHandler");
     navigationSidebar =
         new UserNavigationSidebar(
@@ -132,6 +140,19 @@ public final class UserMainFrame extends JPanel {
       if (this.socketClient.isConnected() && friendsPanel != null) {
         friendsPanel.refreshFriends();
       }
+      if (groupChatController != null) {
+        groupChatController
+            .ensurePublicKeyRegistered()
+            .whenComplete(
+                (ignored, error) -> {
+                  if (error != null) {
+                    SwingUtilities.invokeLater(
+                        () ->
+                            footerStatusLabel.setText(
+                                "● Encrypted groups are unavailable: " + failureMessage(error)));
+                  }
+                });
+      }
     }
     showDestination(Destination.CHATS);
   }
@@ -160,6 +181,8 @@ public final class UserMainFrame extends JPanel {
       profileSettingsPanel.refreshProfile();
     } else if (destinationView instanceof FriendsPanel panel) {
       panel.refreshFriends();
+    } else if (destinationView instanceof GroupsPanel panel) {
+      panel.refreshGroups();
     }
     headerTitle.setText(destination.label());
     headerBreadcrumb.setText("Console  \u203a  Workspace  \u203a  " + destination.label());
@@ -300,16 +323,25 @@ public final class UserMainFrame extends JPanel {
                 friendsPanel.refreshFriends();
               }
             });
-    List<GroupConversation> sampleGroups = GroupsPanel.createSampleGroups(currentUser, directory);
+    List<GroupConversation> sampleGroups =
+        socketClient == null ? GroupsPanel.createSampleGroups(currentUser, directory) : List.of();
     groupsPanel =
         new GroupsPanel(
             currentUser,
             sampleGroups,
-            directory,
+            socketClient == null ? directory : List.of(),
             blockedByMeUsernames,
             this::confirmGroupMemberAction,
-            this::openGroupChat);
-    ProfileSettingsPanel profilePanel = new ProfileSettingsPanel(sessionState, socketClient);
+            this::openGroupChat,
+            groupChatController);
+    ProfileSettingsPanel profilePanel =
+        socketClient == null
+            ? new ProfileSettingsPanel(sessionState, null)
+            : new ProfileSettingsPanel(
+                sessionState,
+                socketClient,
+                socketClient::sendAsync,
+                groupChatController == null ? null : groupChatController::changeVaultPassword);
 
     registerView(Destination.CHATS, chatWorkspace);
     registerView(Destination.FRIENDS, friendsPanel);
@@ -318,7 +350,7 @@ public final class UserMainFrame extends JPanel {
     registerView(Destination.PROFILE, profilePanel);
   }
 
-  /** Profile for the group screens, which still use sample data until U12. */
+  /** Builds the limited profile projection used by group search results. */
   private static UserProfile groupMemberProfile(UserSummary user) {
     return new UserProfile(
         user.username(),
@@ -326,7 +358,8 @@ public final class UserMainFrame extends JPanel {
         user.username() + "@example.test",
         "Not available",
         LocalDate.of(2000, 1, 1),
-        "Not specified");
+        "Not specified",
+        user.userId());
   }
 
   private void openChat(long userId, String username, String displayName) {
@@ -335,9 +368,15 @@ public final class UserMainFrame extends JPanel {
   }
 
   private void openGroupChat(GroupConversation group) {
-    GroupChatPanel groupChat = new GroupChatPanel(group, sessionState.getProfile().username());
+    GroupChatPanel groupChat =
+        new GroupChatPanel(
+            group,
+            sessionState.getProfile().username(),
+            groupChatController);
+    activeGroupChat = groupChat;
     groupChat.setBackHandler(
         () -> {
+          activeGroupChat = null;
           registerView(Destination.GROUPS, groupsPanel);
           showDestination(Destination.GROUPS);
         });
@@ -550,6 +589,65 @@ public final class UserMainFrame extends JPanel {
         if (messageEvent != null && chatWorkspace != null) {
           SwingUtilities.invokeLater(() -> chatWorkspace.receiveMessage(messageEvent.message()));
         }
+      } else if (event.type() == MessageType.GROUP_MESSAGE_RECEIVED) {
+        MessageEvent messageEvent = socketClient.decodeData(event.data(), MessageEvent.class);
+        if (messageEvent != null && activeGroupChat != null) {
+          activeGroupChat.receiveMessage(messageEvent.message());
+        }
+      } else if (event.type() == MessageType.GROUP_MEMBERSHIP_CHANGED) {
+        GroupMembershipEvent membership =
+            socketClient.decodeData(event.data(), GroupMembershipEvent.class);
+        SwingUtilities.invokeLater(
+            () -> {
+              if (groupsPanel != null) {
+                groupsPanel.refreshGroups();
+              }
+              boolean removedCurrentUser =
+                  membership.user().userId() == sessionState.getUserId()
+                      && (membership.change()
+                              == com.chat.common.enums.GroupMembershipChangeType.REMOVED
+                          || membership.change()
+                              == com.chat.common.enums.GroupMembershipChangeType.LEFT);
+              if (activeGroupChat != null
+                  && removedCurrentUser
+                  && activeGroupChat.getGroupId()
+                      .equals(Long.toString(membership.groupId()))) {
+                activeGroupChat = null;
+                registerView(Destination.GROUPS, groupsPanel);
+                showDestination(Destination.GROUPS);
+              } else if (activeGroupChat != null) {
+                activeGroupChat.refreshGroup();
+              }
+            });
+      } else if (event.type() == MessageType.GROUP_ROLE_CHANGED) {
+        GroupRoleEvent role = socketClient.decodeData(event.data(), GroupRoleEvent.class);
+        SwingUtilities.invokeLater(
+            () -> {
+              if (groupsPanel != null) {
+                groupsPanel.refreshGroups();
+              }
+              if (activeGroupChat != null && role.groupId() > 0) {
+                activeGroupChat.refreshGroup();
+              }
+            });
+      } else if (event.type() == MessageType.GROUP_KEY_ROTATION_REQUIRED) {
+        GroupKeyRotationEvent rotation =
+            socketClient.decodeData(event.data(), GroupKeyRotationEvent.class);
+        if (groupChatController != null) {
+          groupChatController
+              .handleRotationRequired(rotation)
+              .whenComplete(
+                  (ignored, error) ->
+                      SwingUtilities.invokeLater(
+                          () -> {
+                            if (error != null) {
+                              footerStatusLabel.setText(
+                                  "● Group encryption update failed: " + failureMessage(error));
+                            } else if (activeGroupChat != null) {
+                              activeGroupChat.refreshMessages();
+                            }
+                          }));
+        }
       }
     } catch (JsonProcessingException exception) {
       System.getLogger(UserMainFrame.class.getName())
@@ -557,6 +655,41 @@ public final class UserMainFrame extends JPanel {
       SwingUtilities.invokeLater(
           () -> footerStatusLabel.setText("● A server event could not be processed."));
     }
+  }
+
+  private static GroupChatController createGroupChatController(
+      UserSessionState sessionState, SocketClient socketClient) {
+      if (socketClient == null || sessionState.getUserId() <= 0) {
+        return null;
+      }
+      char[] password = sessionState.takeEncryptionPassword();
+      if (password.length == 0) {
+        return new GroupChatController(socketClient, sessionState.getUserId(), null);
+      }
+      try {
+        GroupCryptoManager crypto = new GroupCryptoManager(sessionState.getUserId(), password);
+        return new GroupChatController(socketClient, sessionState.getUserId(), crypto);
+      } catch (Exception exception) {
+        System.getLogger(UserMainFrame.class.getName())
+            .log(System.Logger.Level.ERROR, "Could not unlock local group-encryption keys", exception);
+        SwingUtilities.invokeLater(
+            () ->
+                JOptionPane.showMessageDialog(
+                    null,
+                    "The local encryption-key vault could not be unlocked. Encrypted groups are unavailable for this login.",
+                    "Encryption Key Vault",
+                    JOptionPane.ERROR_MESSAGE));
+        return new GroupChatController(socketClient, sessionState.getUserId(), null);
+      }
+  }
+
+  private static String failureMessage(Throwable error) {
+    Throwable cause = error;
+    while ((cause instanceof java.util.concurrent.CompletionException || cause.getCause() != null)
+        && cause.getCause() != null) {
+      cause = cause.getCause();
+    }
+    return cause.getMessage() == null ? "The group request failed." : cause.getMessage();
   }
 
   private void handleFriendRequestEvent(FriendRequestInfo info) {
@@ -601,9 +734,9 @@ public final class UserMainFrame extends JPanel {
     }
     return JOptionPane.showConfirmDialog(
             this,
-            "Remove this member from the sample group "
+            "Remove this member from the group "
                 + group.name()
-                + "? This change only applies to the current session.",
+                + "?",
             "Confirm Member Removal",
             JOptionPane.YES_NO_OPTION)
         == JOptionPane.YES_OPTION;

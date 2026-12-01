@@ -1,6 +1,7 @@
 package com.chat.user.view;
 
 import com.chat.common.ui.ChatTheme;
+import com.chat.user.controller.GroupChatController;
 import com.chat.user.model.GroupConversation;
 import com.chat.user.model.GroupMember;
 import com.chat.user.model.UserProfile;
@@ -11,6 +12,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.BiPredicate;
+import javax.swing.JTextField;
+import java.util.concurrent.CompletionException;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
@@ -31,8 +34,10 @@ public final class GroupMembersDialog extends JPanel {
   private final UserProfile currentUser;
   private final List<UserProfile> directory;
   private final BiPredicate<GroupMember, MemberAction> confirmationHandler;
+  private final GroupChatController remoteController;
   private final JPanel memberList = new JPanel();
   private final JComboBox<UserProfile> addMemberSelector = new JComboBox<>();
+  private final JTextField memberSearchField = ChatTheme.createTextField(20);
   private final JLabel feedbackLabel = new JLabel(" ");
   private JDialog dialog;
 
@@ -41,12 +46,22 @@ public final class GroupMembersDialog extends JPanel {
       UserProfile currentUser,
       List<UserProfile> directory,
       BiPredicate<GroupMember, MemberAction> confirmationHandler) {
+    this(group, currentUser, directory, confirmationHandler, null);
+  }
+
+  public GroupMembersDialog(
+      GroupConversation group,
+      UserProfile currentUser,
+      List<UserProfile> directory,
+      BiPredicate<GroupMember, MemberAction> confirmationHandler,
+      GroupChatController remoteController) {
     super(new BorderLayout(ChatTheme.SPACE_MD, ChatTheme.SPACE_MD));
     this.group = Objects.requireNonNull(group, "group");
     this.currentUser = Objects.requireNonNull(currentUser, "currentUser");
     this.directory = new ArrayList<>(Objects.requireNonNull(directory, "directory"));
     this.confirmationHandler =
         Objects.requireNonNull(confirmationHandler, "confirmationHandler");
+    this.remoteController = remoteController;
     buildContent();
     refresh();
   }
@@ -84,9 +99,26 @@ public final class GroupMembersDialog extends JPanel {
       feedbackLabel.setText("This user is already a member.");
       return;
     }
-    group.addMember(selected);
-    feedbackLabel.setText("Member added to the sample group.");
-    refresh();
+    if (remoteController == null) {
+      group.addMember(selected);
+      feedbackLabel.setText("Member added to the sample group.");
+      refresh();
+      return;
+    }
+    remoteController
+        .addMembers(Long.parseLong(group.groupId()), List.of(selected))
+        .whenComplete(
+            (updated, error) ->
+                javax.swing.SwingUtilities.invokeLater(
+                    () -> {
+                      if (error != null) {
+                        feedbackLabel.setText(failureMessage(error));
+                        return;
+                      }
+                      remoteController.replaceGroup(group, updated);
+                      feedbackLabel.setText("Member added.");
+                      refresh();
+                    }));
   }
 
   boolean performMemberAction(String username, MemberAction action) {
@@ -106,17 +138,55 @@ public final class GroupMembersDialog extends JPanel {
       if (!confirmationHandler.test(member, action)) {
         return false;
       }
-      boolean removed = group.removeMember(username);
-      refresh();
-      return removed;
+      if (remoteController == null) {
+        boolean removed = group.removeMember(username);
+        refresh();
+        return removed;
+      }
+      remoteController
+          .removeMember(Long.parseLong(group.groupId()), member.user().userId())
+          .whenComplete(
+              (updated, error) ->
+                  javax.swing.SwingUtilities.invokeLater(
+                      () -> {
+                        if (error != null) {
+                          feedbackLabel.setText(failureMessage(error));
+                          return;
+                        }
+                        remoteController.replaceGroup(group, updated);
+                        feedbackLabel.setText("Member removed.");
+                        refresh();
+                      }));
+      return true;
     }
 
     GroupMember.Role nextRole =
         member.role() == GroupMember.Role.ADMIN
             ? GroupMember.Role.MEMBER
             : GroupMember.Role.ADMIN;
-    group.setRole(username, nextRole);
-    refresh();
+    if (remoteController == null) {
+      group.setRole(username, nextRole);
+      refresh();
+      return true;
+    }
+    remoteController
+        .updateRole(
+            Long.parseLong(group.groupId()),
+            member.user().userId(),
+            nextRole == GroupMember.Role.ADMIN
+                ? com.chat.common.enums.GroupRole.ADMIN
+                : com.chat.common.enums.GroupRole.MEMBER)
+        .whenComplete(
+            (updated, error) ->
+                javax.swing.SwingUtilities.invokeLater(
+                    () -> {
+                      if (error != null) {
+                        feedbackLabel.setText(failureMessage(error));
+                        return;
+                      }
+                      remoteController.replaceGroup(group, updated);
+                      refresh();
+                    }));
     return true;
   }
 
@@ -139,10 +209,21 @@ public final class GroupMembersDialog extends JPanel {
     });
     JButton addButton = ChatTheme.createPrimaryButton("Add Member");
     addButton.addActionListener(event -> addSelectedMember());
+    JButton searchButton = ChatTheme.createSecondaryButton("Search");
+    searchButton.addActionListener(event -> searchMembers());
+    memberSearchField.putClientProperty("JTextField.placeholderText", "Find users by name");
+    JPanel searchRow = new JPanel(new BorderLayout(ChatTheme.SPACE_SM, 0));
+    searchRow.setOpaque(false);
+    searchRow.add(memberSearchField, BorderLayout.CENTER);
+    searchRow.add(searchButton, BorderLayout.EAST);
     JPanel addRow = new JPanel(new BorderLayout(ChatTheme.SPACE_SM, 0));
     addRow.setOpaque(false);
-    addRow.add(addMemberSelector, BorderLayout.CENTER);
-    addRow.add(addButton, BorderLayout.EAST);
+    JPanel addControls = new JPanel(new BorderLayout(ChatTheme.SPACE_SM, 0));
+    addControls.setOpaque(false);
+    addControls.add(addMemberSelector, BorderLayout.CENTER);
+    addControls.add(addButton, BorderLayout.EAST);
+    addRow.add(searchRow, BorderLayout.NORTH);
+    addRow.add(addControls, BorderLayout.SOUTH);
 
     memberList.setLayout(new javax.swing.BoxLayout(memberList, javax.swing.BoxLayout.Y_AXIS));
     memberList.setBackground(ChatTheme.SURFACE_WHITE);
@@ -203,7 +284,9 @@ public final class GroupMembersDialog extends JPanel {
     actions.setOpaque(false);
     boolean administrator = isCurrentUserAdmin();
     roleButton.setEnabled(administrator);
-    removeButton.setEnabled(administrator);
+    removeButton.setEnabled(
+        administrator
+            && !member.user().username().equalsIgnoreCase(currentUser.username()));
     if (administrator) {
       actions.add(roleButton);
       actions.add(removeButton);
@@ -219,6 +302,41 @@ public final class GroupMembersDialog extends JPanel {
             member ->
                 member.user().username().equalsIgnoreCase(currentUser.username())
                     && member.role() == GroupMember.Role.ADMIN);
+  }
+
+  private void searchMembers() {
+    if (remoteController == null) {
+      return;
+    }
+    String query = memberSearchField.getText().trim();
+    if (query.isEmpty()) {
+      feedbackLabel.setText("Enter a username or name to search.");
+      return;
+    }
+    remoteController
+        .searchUsers(query)
+        .whenComplete(
+            (found, error) ->
+                javax.swing.SwingUtilities.invokeLater(
+                    () -> {
+                      if (error != null) {
+                        feedbackLabel.setText(failureMessage(error));
+                        return;
+                      }
+                      directory.clear();
+                      directory.addAll(found);
+                      refresh();
+                      feedbackLabel.setText(found.size() + " users found.");
+                    }));
+  }
+
+  private static String failureMessage(Throwable error) {
+    Throwable cause = error;
+    while ((cause instanceof CompletionException || cause.getCause() != null)
+        && cause.getCause() != null) {
+      cause = cause.getCause();
+    }
+    return cause.getMessage() == null ? "The group request failed." : cause.getMessage();
   }
 
 }

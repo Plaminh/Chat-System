@@ -683,7 +683,8 @@ public final class FriendsPanel extends JPanel {
             user.username() + "@example.test",
             "Not available",
             LocalDate.of(2000, 1, 1),
-            "Not specified");
+            "Not specified",
+            user.userId());
     return new FriendEntry(profile, user.presence() == PresenceStatus.ONLINE, user.userId());
   }
 
