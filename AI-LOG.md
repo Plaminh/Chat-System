@@ -2151,3 +2151,20 @@ Kept: All `common` DTOs/actions, PostgreSQL schema, `SpamReportRepository`, `Adm
 Rejected: Mock data fallback in `SpamReportPanel`, implicit account locking inside `ADMIN_UPDATE_SPAM_REPORT`, or modifying `common`/schema contracts.
 
 By hand: Verified `mvn spotless:check` cleanly on all added and modified A4 Java files (`AdminUpdateSpamReportHandler.java`, `AdminListSpamReportsHandler.java`, `AdminUpdateSpamReportHandlerTest.java`, `SpamReportActionHandlerTest.java`, `SpamReportHandlersIntegrationTest.java`, `SpamReportPanel.java`, `SpamReportPanelTest.java`) and ran root `mvn clean verify` with JDK 25 (`common`: 67/67 passed; `admin-client`: 48 tests, 0 failures, 1 pre-existing skip; `user-client`: 78/78 passed; `server`: 204 tests, 0 failures, 63 skipped because PostgreSQL/Docker was not running in the test environment). Live PostgreSQL end-to-end testing (including locking an online user session and capturing DoD screenshots) remains for the developer before merging.
+
+## 2026-12-01 — U11: fix jumping to a search result
+
+Tool: Claude Code.
+
+Asked for: Check U11 and fix the failing criterion "clicking a search result jumps to the message".
+
+Found: An end-to-end check against a running server (two TCP clients, `carol_sample`/`dave_sample`) passed 22/22 checks for realtime and offline delivery, history, per-user delete and clear, search with `messageId`, and writing assistance. A Swing probe showed that opening a search result never left the hit in view: the chat always ended at the bottom. Causes: each `MessageBubble` `JTextArea` caret scrolled the view to itself (`DefaultCaret.adjustVisibility`), the scroll ran before the list was laid out, and the re-render after the history load (plus the list refresh it triggers) dropped the target.
+
+Changed:
+- `MessageBubble`: the read-only text area's caret no longer scrolls the chat view (`DefaultCaret.NEVER_UPDATE`).
+- `ChatWorkspacePanel`: `openSearchResult` keeps the hit as a pending target until the first history page is rendered, lays out the view before scrolling, scrolls again on the next EDT turn, and highlights the hit bubble. Without a target, rendering scrolls to the newest message explicitly, which the caret side effect did before.
+- Tests: added `ChatWorkspacePanelTest.openingSearchResultScrollsToTheHitAfterHistoryLoads`.
+
+Kept: protocol, server, and database unchanged.
+
+By hand: Probe runs (hit older than the loaded page and inside it, with immediate and 400 ms history responses) now leave the hit in view; opening a conversation normally and receiving a live message still end at the newest message. `user-client` tests passed (79), and file-scoped `spotless:check` passed for the changed files.

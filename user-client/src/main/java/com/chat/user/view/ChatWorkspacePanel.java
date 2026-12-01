@@ -74,6 +74,9 @@ public final class ChatWorkspacePanel extends JPanel {
   private final Map<String, Integer> totalHistoryPages = new HashMap<>();
   private long conversationRefreshSequence;
   private Conversation selectedConversation;
+  private String focusConversationId;
+  private String focusMessageId;
+  private long focusScrollSequence;
   private Runnable historySearchHandler = this::showUnavailableAction;
   private Consumer<String> writingAssistHandler = draft -> showUnavailableAction();
   private Consumer<Conversation> spamReportHandler = conversation -> showUnavailableAction();
@@ -247,25 +250,100 @@ public final class ChatWorkspacePanel extends JPanel {
       conversations.add(conversation);
       renderConversationList();
     }
+    focusConversationId = conversation.conversationId();
+    focusMessageId = result.message().messageId();
     selectedConversation = conversation;
     conversationList.setSelectedValue(conversation, true);
-    loadSelectedHistory();
     if (conversation.messages().stream()
         .noneMatch(message -> message.messageId().equals(result.message().messageId()))) {
       conversation.addMessage(result.message());
       sortMessages(conversation);
-      renderMessages();
     }
+    // Start the history load first so the target stays pending until that page is rendered.
+    loadSelectedHistory();
+    renderMessages();
+  }
+
+  /**
+   * Scrolls to and highlights the message chosen from search results. The list is laid out first,
+   * because a bubble has no position until then; the scroll is repeated on the next EDT turn so
+   * later layout work does not move the view away. The target stays pending while the
+   * conversation's first history page is loading, so the re-render after that load scrolls again.
+   *
+   * @return true when the view was moved to the search hit
+   */
+  private boolean scrollToFocusedMessage() {
+    if (focusMessageId == null) {
+      return false;
+    }
+    if (selectedConversation == null) {
+      // Transient: renderConversationList() clears the list model before reselecting.
+      return false;
+    }
+    if (!selectedConversation.conversationId().equals(focusConversationId)) {
+      focusConversationId = null;
+      focusMessageId = null;
+      return false;
+    }
+    MessageBubble target = findBubble(focusMessageId);
+    if (target == null) {
+      return false;
+    }
+    target.setBackground(ChatTheme.PRIMARY_SOFT_BG);
+    layOutMessageView();
+    messageList.scrollRectToVisible(target.getBounds());
+    String messageId = focusMessageId;
+    long sequence = ++focusScrollSequence;
+    // Re-renders triggered in the same EDT turn (for example by refreshing the conversation list)
+    // must keep the target, so only the latest scroll releases it, on the next turn and only once
+    // history has loaded.
     javax.swing.SwingUtilities.invokeLater(
         () -> {
-          for (java.awt.Component component : messageList.getComponents()) {
-            if (component instanceof MessageBubble bubble
-                && result.message().messageId().equals(bubble.getClientProperty("messageId"))) {
-              messageList.scrollRectToVisible(bubble.getBounds());
-              break;
-            }
+          if (sequence != focusScrollSequence || !messageId.equals(focusMessageId)) {
+            return;
+          }
+          MessageBubble current = findBubble(messageId);
+          if (current != null) {
+            layOutMessageView();
+            messageList.scrollRectToVisible(current.getBounds());
+          }
+          if (!loadingHistories.contains(focusConversationId)) {
+            focusConversationId = null;
+            focusMessageId = null;
           }
         });
+    return true;
+  }
+
+  /**
+   * Lays out the message view now so bubbles have positions before scrolling. {@code validate()}
+   * does nothing while the panel is not displayable (for example in headless tests), so the layout
+   * is then applied directly.
+   */
+  private void layOutMessageView() {
+    messageScroll.validate();
+    if (!messageScroll.isValid()) {
+      layOutTree(messageScroll);
+    }
+  }
+
+  private static void layOutTree(java.awt.Container container) {
+    container.doLayout();
+    for (java.awt.Component child : container.getComponents()) {
+      if (child instanceof java.awt.Container nested) {
+        layOutTree(nested);
+      }
+    }
+  }
+
+  private MessageBubble findBubble(String messageId) {
+    for (java.awt.Component component : messageList.getComponents()) {
+      if (component instanceof MessageBubble bubble
+          && messageId.equals(bubble.getClientProperty("messageId"))) {
+        return bubble;
+      }
+    }
+    return null;
   }
 
   public void setDraftText(String draft) {
@@ -889,6 +967,23 @@ public final class ChatWorkspacePanel extends JPanel {
     messageList.revalidate();
     messageList.repaint();
     updateLoadOlderMessagesButton();
+    if (!scrollToFocusedMessage()) {
+      scrollToLatestMessage();
+    }
+  }
+
+  private void scrollToLatestMessage() {
+    layOutMessageView();
+    javax.swing.JScrollBar bar = messageScroll.getVerticalScrollBar();
+    bar.setValue(bar.getMaximum());
+    javax.swing.SwingUtilities.invokeLater(
+        () -> {
+          if (focusMessageId != null) {
+            return; // a search hit was opened meanwhile and owns the view position
+          }
+          layOutMessageView();
+          bar.setValue(bar.getMaximum());
+        });
   }
 
   private void updateSpamReportButton() {

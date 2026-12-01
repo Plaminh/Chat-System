@@ -11,6 +11,7 @@ import javax.swing.BorderFactory;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JTextArea;
+import javax.swing.text.DefaultCaret;
 
 public final class MessageBubble extends JPanel {
   private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm");
@@ -29,7 +30,13 @@ public final class MessageBubble extends JPanel {
             BorderFactory.createEmptyBorder(10, 12, 8, 12)));
 
     String content = message.unsent() ? "This message was unsent." : message.content();
-    JTextArea text = new JTextArea(content);
+    JTextArea text = new JTextArea();
+    // Read-only bubbles must not scroll the chat view to their caret; the panel decides where the
+    // view goes (latest message or a search hit).
+    if (text.getCaret() instanceof DefaultCaret caret) {
+      caret.setUpdatePolicy(DefaultCaret.NEVER_UPDATE);
+    }
+    text.setText(content);
     text.setEditable(false);
     text.setFocusable(false);
     text.setLineWrap(true);

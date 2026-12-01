@@ -217,6 +217,104 @@ class ChatWorkspacePanelTest {
     assertFalse(findButton(panel, "Load Older").isEnabled());
   }
 
+  @Test
+  void openingSearchResultScrollsToTheHitAfterHistoryLoads() throws Exception {
+    ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
+    UserSummary peer =
+        new UserSummary(9, "peer", "Chat Peer", AccountStatus.ACTIVE, PresenceStatus.OFFLINE);
+    OffsetDateTime now = OffsetDateTime.now();
+    List<MessageInfo> newestFirst = new ArrayList<>();
+    for (int i = 0; i < 60; i++) {
+      newestFirst.add(
+          new MessageInfo(
+              1000 - i,
+              42,
+              peer,
+              "history line " + (1000 - i),
+              null,
+              now.minusMinutes(i),
+              null,
+              null));
+    }
+    ChatMessage hit =
+        new ChatMessage(
+            "970",
+            peer.username(),
+            "history line 970",
+            now.minusMinutes(30).toLocalDateTime(),
+            false,
+            false);
+    Conversation conversation =
+        new Conversation("42", peer.userId(), peer.username(), peer.fullName(), List.of());
+    ChatWorkspacePanel panel =
+        new ChatWorkspacePanel(
+            "me",
+            new SocketClient(),
+            (action, payload) ->
+                CompletableFuture.supplyAsync(
+                    () -> {
+                      try {
+                        Thread.sleep(100);
+                      } catch (InterruptedException exception) {
+                        Thread.currentThread().interrupt();
+                      }
+                      Object data = new PageResult<>(newestFirst, 0, 100, newestFirst.size(), 1);
+                      return new ResponseEnvelope(
+                          "request", true, mapper.valueToTree(data), null, null);
+                    }));
+    javax.swing.SwingUtilities.invokeAndWait(
+        () -> {
+          panel.setSize(1000, 600);
+          layOut(panel);
+          panel.openSearchResult(new ChatHistorySearchPanel.SearchResult(conversation, hit));
+        });
+    Thread.sleep(600);
+    flushUi();
+    flushUi();
+
+    javax.swing.SwingUtilities.invokeAndWait(
+        () -> {
+          com.chat.user.component.MessageBubble bubble = findBubble(panel, "970");
+          assertNotNull(bubble);
+          javax.swing.JViewport viewport =
+              (javax.swing.JViewport)
+                  javax.swing.SwingUtilities.getAncestorOfClass(
+                      javax.swing.JViewport.class, bubble);
+          java.awt.Rectangle view = viewport.getViewRect();
+          assertTrue(view.height > 0);
+          assertTrue(
+              view.intersects(bubble.getBounds()),
+              "hit at y=" + bubble.getY() + " not in view " + view);
+          assertTrue(view.y + view.height < viewport.getView().getHeight());
+        });
+  }
+
+  /** Headless tests have no peers, so {@code validate()} is a no-op; lay out directly. */
+  private void layOut(Container container) {
+    container.doLayout();
+    for (Component child : container.getComponents()) {
+      if (child instanceof Container nested) {
+        layOut(nested);
+      }
+    }
+  }
+
+  private com.chat.user.component.MessageBubble findBubble(Container container, String id) {
+    for (Component component : container.getComponents()) {
+      if (component instanceof com.chat.user.component.MessageBubble bubble
+          && id.equals(bubble.getClientProperty("messageId"))) {
+        return bubble;
+      }
+      if (component instanceof Container child) {
+        com.chat.user.component.MessageBubble found = findBubble(child, id);
+        if (found != null) {
+          return found;
+        }
+      }
+    }
+    return null;
+  }
+
   private javax.swing.JButton findButton(Container container, String text) {
     javax.swing.JButton button = findButtonRecursively(container, text);
     assertNotNull(button);
