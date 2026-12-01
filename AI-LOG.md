@@ -2184,3 +2184,21 @@ Changed:
 Kept: The four Maven modules, `common` DTOs/actions, PostgreSQL schema, and current branch; no commit or push was made.
 
 By hand: Focused U12/client wiring tests passed (31 tests total) with `-Dnet.bytebuddy.experimental=true` for Mockito on Java 25. Final root `mvn clean verify -Dnet.bytebuddy.experimental=true` passed: `common` 67 tests, `admin-client` 48 (1 skipped), `user-client` 83, and `server` 209 (63 skipped). Root `mvn spotless:check` reports formatting violations outside the changed U12 Java files; file-scoped Spotless checks passed for all changed Java files. No broad formatting changes were applied. This does not constitute live PostgreSQL or multi-client manual verification; the user should run those steps before requesting commit/push.
+
+## 2026-12-01 — A3: group chat oversight (Issue #9)
+
+Tool: Antigravity.
+
+Asked for: Pull U12 (`feature/user-client-v2`), branch `feature/admin-client-v2-a3`, follow the Spec Kit workflow to implement Issue #9 `[A3] Danh sách các nhóm chat` across `server` and `admin-client` with comprehensive unit and integration tests.
+
+Changed:
+- Specs: added `spec.md`, `plan.md`, `tasks.md`, and `contracts/group-management-contracts.md` under `specs/006-admin-client-v2/admin-group-management/`.
+- Server: implemented `AdminListGroupsHandler` (`ADMIN_LIST_GROUPS`) and `AdminGetGroupHandler` (`ADMIN_GET_GROUP`) with authenticated active-admin checks, blank-query normalization, explicit `name`/`createdAt` sort allow-list (`InvalidSortFieldException` -> `VALIDATION_FAILED`), `ConversationType.GROUP` enforcement (`NOT_FOUND` for missing or direct conversations), and active member/admin population matching the `GroupInspection` invariant (`memberCount == group.members().size()`).
+- Admin client: replaced mock store usage in `GroupManagementPanel` with live `SocketClient` requests (`ADMIN_LIST_GROUPS` and `ADMIN_GET_GROUP`), adding 20-row pagination, Vietnam-timezone (`Asia/Ho_Chi_Minh`) timestamps, selection preservation, live roster inspection with Group Admins filtering and member search in English; wired `groupManagementPanel.setActive(...)` in `AdminMainFrame`.
+- Tests: added `AdminGroupHandlersTest` (6 unit tests), `AdminGroupHandlersIntegrationTest` (2 PostgreSQL rollback integration tests), and `GroupManagementPanelTest` (6 Swing unit tests).
+
+Kept: All `common` DTOs/actions, PostgreSQL schema, `ConversationRepository`, `ConversationMemberRepository`, U12 code/tests, and `pom.xml` unchanged; did not run `mvn spotless:apply`.
+
+Rejected: Mock fallback in `GroupManagementPanel`, modifying `common`/schema, or altering unrelated U12 tests outside A3 scope.
+
+By hand: Verified `mvn spotless:check` passed with 0 violations on all A3 Java files (`AdminListGroupsHandler.java`, `AdminGetGroupHandler.java`, `AdminGroupHandlersTest.java`, `AdminGroupHandlersIntegrationTest.java`, `GroupManagementPanel.java`, `GroupManagementPanelTest.java`). Executed root `mvn clean verify` on JDK 25.0.4.1: `common` passed (67/67), `admin-client` passed (54 tests, 0 failures, 1 pre-existing skip; `GroupManagementPanelTest` 6/6), `user-client` passed (83/83), and in `server` (217 tests, 0 failures, 65 PostgreSQL-dependent skips), `AdminGroupHandlersTest` passed (6/6) while 5 pre-existing errors occurred exclusively in U12's `GroupActionHandlerTest` and `SendGroupMessageHandlerTest` because ByteBuddy 1.15.11 bundled by Spring Boot 3.4.4 cannot mock `ConversationRepository` on Java 25. Live PostgreSQL integration run and DoD screenshots remain for the developer.
