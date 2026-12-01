@@ -321,6 +321,7 @@ public final class AuthHandlerTestSupport {
                 throw new InvalidSortFieldException(sort.field(), List.of("name", "createdAt"));
             }
             List<User> filtered = usersById.values().stream()
+                    .filter(u -> u.role() == UserRole.USER)
                     .filter(u -> {
                         if (query != null && !query.isBlank()) {
                             String q = query.trim().toLowerCase();

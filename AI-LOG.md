@@ -2104,3 +2104,15 @@ Kept: the existing `common` DTOs/actions and database schema; no credentials or 
 Rejected: retaining mock report success or mock A4 report data.
 
 By hand: Automated U10 tests passed; the PostgreSQL integration cases were skipped because the database was unavailable. Root `mvn clean verify` still fails only in the unrelated `AdminListUsersHandlerTest.returnsUsersWithinDateRange` assertion (expected 2, actual 3); 61 tests were skipped. Live database, two-client, and admin A4 manual verification remains for the developer.
+
+## 2026-12-01 — Align admin user-list test fixture and verify build
+
+Tool: Copilot SDK in VS Code.
+
+Asked for: Fix the failing `mvn clean verify` test and confirm the complete build succeeds.
+
+Changed: Updated `AuthHandlerTestSupport.StubUserRepository.findForAdmin` to exclude ADMIN accounts, matching the production repository contract that the admin user directory lists USER accounts only.
+
+Kept: Production code and database behavior unchanged; no test was disabled or weakened.
+
+By hand: `AdminListUsersHandlerTest` passed (6/6). `mvn clean verify` passed for all modules: common 67 tests, admin-client 40 (1 skipped), user-client 78, server 194 (61 skipped). PostgreSQL-dependent tests were skipped because PostgreSQL was unavailable.
