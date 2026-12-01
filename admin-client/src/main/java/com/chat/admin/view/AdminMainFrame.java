@@ -57,6 +57,7 @@ public final class AdminMainFrame extends JFrame {
 
   private final JLabel headerTitleLabel = new JLabel("User Directory & Management");
   private final JLabel headerBreadcrumbLabel = new JLabel("Console  ›  Oversight  ›  User Directory");
+  private SpamReportPanel spamReportPanel;
   private Runnable signOutHandler;
 
   public AdminMainFrame() {
@@ -85,6 +86,9 @@ public final class AdminMainFrame extends JFrame {
   /** Switches the active central view to the specified card key and updates sidebar state. */
   public void showCard(String cardKey) {
     cardLayout.show(cardContainer, cardKey);
+    if (spamReportPanel != null) {
+      spamReportPanel.setActive(CARD_SPAM.equals(cardKey));
+    }
     String title = navTitles.getOrDefault(cardKey, "Administration");
     headerTitleLabel.setText(title);
     String section =
@@ -384,9 +388,7 @@ public final class AdminMainFrame extends JFrame {
             "● Workspace Ready   |   Total Accounts: "
                 + store.getUsers().size()
                 + "   |   Group Chats: "
-                + store.getGroups().size()
-                + "   |   Spam Reports: "
-                + store.getSpamReports().size());
+                + store.getGroups().size());
     leftStatus.setFont(ChatTheme.FONT_SMALL);
     leftStatus.setForeground(ChatTheme.TEXT_SECONDARY);
 
@@ -396,9 +398,7 @@ public final class AdminMainFrame extends JFrame {
                 "● Workspace Ready   |   Total Accounts: "
                     + store.getUsers().size()
                     + "   |   Group Chats: "
-                    + store.getGroups().size()
-                    + "   |   Spam Reports: "
-                    + store.getSpamReports().size()));
+                    + store.getGroups().size()));
 
     footer.add(leftStatus, BorderLayout.WEST);
     return footer;
@@ -412,7 +412,8 @@ public final class AdminMainFrame extends JFrame {
       } else if (CARD_GROUPS.equals(key)) {
         cardContainer.add(new GroupManagementPanel(), CARD_GROUPS);
       } else if (CARD_SPAM.equals(key)) {
-        cardContainer.add(new SpamReportPanel(), CARD_SPAM);
+        spamReportPanel = new SpamReportPanel();
+        cardContainer.add(spamReportPanel, CARD_SPAM);
       } else if (CARD_NEW_USERS.equals(key)) {
         cardContainer.add(new NewRegistrationPanel(), CARD_NEW_USERS);
       } else if (CARD_FRIENDS.equals(key)) {

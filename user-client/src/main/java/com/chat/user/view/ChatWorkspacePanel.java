@@ -66,6 +66,7 @@ public final class ChatWorkspacePanel extends JPanel {
   private final JLabel conversationTitle = new JLabel("Conversation");
   private final JLabel feedbackLabel = new JLabel(" ", SwingConstants.LEFT);
   private final JButton loadOlderMessagesButton = ChatTheme.createSecondaryButton("Load Older");
+  private final JButton reportSpamButton = ChatTheme.createSecondaryButton("Report Spam");
   private final Set<String> loadedHistories = new HashSet<>();
   private final Set<String> loadingHistories = new HashSet<>();
   private final Set<String> loadingHistoryPages = new HashSet<>();
@@ -75,6 +76,7 @@ public final class ChatWorkspacePanel extends JPanel {
   private Conversation selectedConversation;
   private Runnable historySearchHandler = this::showUnavailableAction;
   private Consumer<String> writingAssistHandler = draft -> showUnavailableAction();
+  private Consumer<Conversation> spamReportHandler = conversation -> showUnavailableAction();
 
   public ChatWorkspacePanel(List<Conversation> conversations, String currentUsername) {
     this(conversations, currentUsername, new ChatWorkspaceController());
@@ -223,6 +225,10 @@ public final class ChatWorkspacePanel extends JPanel {
         Objects.requireNonNull(historySearchHandler, "historySearchHandler");
     this.writingAssistHandler =
         Objects.requireNonNull(writingAssistHandler, "writingAssistHandler");
+  }
+
+  public void setSpamReportHandler(Consumer<Conversation> spamReportHandler) {
+    this.spamReportHandler = Objects.requireNonNull(spamReportHandler, "spamReportHandler");
   }
 
   public void openConversationFor(String username, String displayName) {
@@ -462,10 +468,17 @@ public final class ChatWorkspacePanel extends JPanel {
     JButton historySearch = ChatTheme.createSecondaryButton("Search History");
     historySearch.addActionListener(event -> historySearchHandler.run());
     loadOlderMessagesButton.addActionListener(event -> loadOlderMessages());
+    reportSpamButton.addActionListener(
+        event -> {
+          if (selectedConversation != null) {
+            spamReportHandler.accept(selectedConversation);
+          }
+        });
     JPanel headerActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, ChatTheme.SPACE_XS, 0));
     headerActions.setOpaque(false);
     headerActions.add(loadOlderMessagesButton);
     headerActions.add(historySearch);
+    headerActions.add(reportSpamButton);
     header.add(conversationTitle, BorderLayout.WEST);
     header.add(headerActions, BorderLayout.EAST);
 
@@ -848,6 +861,7 @@ public final class ChatWorkspacePanel extends JPanel {
 
   private void renderMessages() {
     messageList.removeAll();
+    updateSpamReportButton();
     if (selectedConversation == null) {
       conversationTitle.setText("Conversation");
       JLabel empty = new JLabel("Select a conversation to view messages.");
@@ -875,6 +889,11 @@ public final class ChatWorkspacePanel extends JPanel {
     messageList.revalidate();
     messageList.repaint();
     updateLoadOlderMessagesButton();
+  }
+
+  private void updateSpamReportButton() {
+    reportSpamButton.setEnabled(
+        remoteEnabled && selectedConversation != null && selectedConversation.peerUserId() > 0);
   }
 
   private void updateLoadOlderMessagesButton() {

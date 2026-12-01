@@ -1,21 +1,27 @@
 package com.chat.user.view;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.chat.user.model.UserProfile;
-import java.time.LocalDate;
+import com.chat.common.dto.admin.SpamReportInfo;
+import com.chat.common.dto.user.UserSummary;
+import com.chat.common.enums.AccountStatus;
+import com.chat.common.enums.PresenceStatus;
+import com.chat.common.enums.SpamReportStatus;
+import java.time.OffsetDateTime;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicLong;
+import javax.swing.SwingUtilities;
 import org.junit.jupiter.api.Test;
 
 class SpamReportDialogTest {
   @Test
-  void reportRequiresPriorInteractionAndAReason() {
-    SpamReportDialog noPriorChat = new SpamReportDialog(profile(), false);
-    noPriorChat.getReasonField().setText("Sample reason");
-    noPriorChat.submitReport();
-    assertFalse(noPriorChat.isReportSubmitted());
-
-    SpamReportDialog blankReason = new SpamReportDialog(profile(), true);
+  void reportRequiresAReason() {
+    SpamReportDialog blankReason =
+        new SpamReportDialog(42, "reported.user", "Reported User", (id, reason) -> {
+          throw new AssertionError("Blank reasons must not be sent");
+        });
     blankReason.getReasonField().setText("   ");
     blankReason.submitReport();
     assertFalse(blankReason.isReportSubmitted());
@@ -23,23 +29,64 @@ class SpamReportDialogTest {
   }
 
   @Test
-  void eligibleReportShowsSampleOnlyConfirmation() {
-    SpamReportDialog dialog = new SpamReportDialog(profile(), true);
-    dialog.getReasonField().setText("Repeated unsolicited sample messages");
+  void submitsReportToServerAndDisplaysItsIdentifier() throws Exception {
+    AtomicLong submittedUserId = new AtomicLong();
+    SpamReportDialog dialog =
+        new SpamReportDialog(
+            42,
+            "reported.user",
+            "Reported User",
+            (userId, reason) -> {
+              submittedUserId.set(userId);
+              assertEquals("Repeated unsolicited messages", reason);
+              return CompletableFuture.completedFuture(reportInfo());
+            });
+    dialog.getReasonField().setText("  Repeated unsolicited messages  ");
 
     dialog.submitReport();
+    flushSwingEvents();
 
+    assertEquals(42, submittedUserId.get());
     assertTrue(dialog.isReportSubmitted());
-    assertTrue(dialog.getFeedbackLabel().getText().contains("not sent"));
+    assertTrue(dialog.getFeedbackLabel().getText().contains("#17"));
   }
 
-  private UserProfile profile() {
-    return new UserProfile(
-        "sample.user",
-        "Sample User",
-        "sample@example.test",
-        "Sample address",
-        LocalDate.of(2000, 1, 1),
-        "Not specified");
+  @Test
+  void showsServerRejectionAndAllowsRetry() throws Exception {
+    SpamReportDialog dialog =
+        new SpamReportDialog(
+            42,
+            "reported.user",
+            "Reported User",
+            (userId, reason) ->
+                CompletableFuture.failedFuture(
+                    new IllegalStateException("A report requires a prior received message")));
+    dialog.getReasonField().setText("Unsolicited messages");
+
+    dialog.submitReport();
+    flushSwingEvents();
+
+    assertFalse(dialog.isReportSubmitted());
+    assertTrue(dialog.getFeedbackLabel().getText().contains("prior received message"));
+  }
+
+  private SpamReportInfo reportInfo() {
+    UserSummary user =
+        new UserSummary(42, "reported.user", "Reported User", AccountStatus.ACTIVE, PresenceStatus.OFFLINE);
+    return new SpamReportInfo(
+        17,
+        new UserSummary(7, "reporter.user", "Reporter User", AccountStatus.ACTIVE, PresenceStatus.ONLINE),
+        user,
+        null,
+        "Repeated unsolicited messages",
+        SpamReportStatus.PENDING,
+        null,
+        null,
+        OffsetDateTime.now(),
+        null);
+  }
+
+  private void flushSwingEvents() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {});
   }
 }

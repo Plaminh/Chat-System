@@ -1,6 +1,8 @@
 package com.chat.user.view;
 
 import com.chat.common.dto.EventEnvelope;
+import com.chat.common.dto.admin.SpamReportCreateRequest;
+import com.chat.common.dto.admin.SpamReportInfo;
 import com.chat.common.dto.chat.MessageSearchHit;
 import com.chat.common.dto.chat.MessageSearchRequest;
 import com.chat.common.dto.common.PageRequest;
@@ -272,6 +274,7 @@ public final class UserMainFrame extends JPanel {
             ? new ChatWorkspacePanel(List.of(), currentUser.username())
             : new ChatWorkspacePanel(currentUser.username(), socketClient);
     chatWorkspace.setActionHandlers(this::openHistorySearch, this::openWritingAssist);
+    chatWorkspace.setSpamReportHandler(this::openSpamReport);
 
     friendsPanel =
         new FriendsPanel(
@@ -380,6 +383,46 @@ public final class UserMainFrame extends JPanel {
     new WritingAssistDialog(draft, this::requestWritingAssistance, chatWorkspace::setDraftText)
         .createDialog(javax.swing.SwingUtilities.getWindowAncestor(this))
         .setVisible(true);
+  }
+
+  private void openSpamReport(Conversation conversation) {
+    if (socketClient == null || conversation.peerUserId() <= 0) {
+      footerStatusLabel.setText("● Spam reports require a server-backed direct conversation.");
+      return;
+    }
+    new SpamReportDialog(
+            conversation.peerUserId(),
+            conversation.username(),
+            conversation.displayName(),
+            this::submitSpamReport)
+        .createDialog(SwingUtilities.getWindowAncestor(this))
+        .setVisible(true);
+  }
+
+  private CompletableFuture<SpamReportInfo> submitSpamReport(long reportedUserId, String reason) {
+    if (socketClient == null) {
+      return CompletableFuture.failedFuture(
+          new IllegalStateException("Socket client is not configured"));
+    }
+    return socketClient
+        .sendAsync(
+            ActionType.CREATE_SPAM_REPORT,
+            new SpamReportCreateRequest(reportedUserId, null, reason))
+        .thenApply(
+            response -> {
+              if (response == null || !response.success() || response.data() == null) {
+                throw new CompletionException(
+                    new IllegalStateException(
+                        response != null && response.message() != null
+                            ? response.message()
+                            : "The server rejected the spam report."));
+              }
+              try {
+                return socketClient.decodeData(response.data(), SpamReportInfo.class);
+              } catch (JsonProcessingException exception) {
+                throw new CompletionException(exception);
+              }
+            });
   }
 
   private CompletableFuture<PageResult<ChatHistorySearchPanel.SearchResult>> searchMessages(

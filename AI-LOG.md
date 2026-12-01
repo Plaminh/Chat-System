@@ -2086,3 +2086,21 @@ Kept: the database schema and existing protocol action names; no merge or U10 im
 Rejected: committing a provider key, changing the local server configuration, or running `mvn spotless:apply`.
 
 By hand: Targeted U11 tests passed (23 user-client tests; 1 writing-provider test passed; 7 PostgreSQL integration tests were skipped because the database was unavailable). The U11 Java files passed file-scoped `spotless:check`. Root `mvn clean verify` was attempted and failed in the unrelated `AdminListUsersHandlerTest.returnsUsersWithinDateRange` assertion (expected 2, actual 3); 59 tests were skipped. Manual UI/live-database verification remains for the developer.
+
+## 2026-12-01 — U10: spam reports
+
+Tool: Copilot SDK in VS Code.
+
+Asked for: Implement U10 after the completed U11 commit; enforce the prior-chat rule, persist reports, and make new reports visible in admin A4.
+
+Changed:
+- Server: added `CREATE_SPAM_REPORT` with authenticated-user and active-account checks, verifies the reporter previously received a message from the reported user, inserts through `SpamReportRepository`, and returns `SpamReportInfo`; added an admin-only JDBC-backed `ADMIN_LIST_SPAM_REPORTS` handler.
+- User client: connected the direct-chat report action and `SpamReportDialog` to `SocketClient`; server rejection is shown in the dialog and no sample-only success remains.
+- Admin client: replaced A4's mock report list with server data, filter/sort support, explicit refresh, and five-second refresh while the A4 screen is active.
+- Tests: added handler, dialog, chat action, admin panel, and PostgreSQL integration coverage.
+
+Kept: the existing `common` DTOs/actions and database schema; no credentials or local configuration were changed.
+
+Rejected: retaining mock report success or mock A4 report data.
+
+By hand: Automated U10 tests passed; the PostgreSQL integration cases were skipped because the database was unavailable. Root `mvn clean verify` still fails only in the unrelated `AdminListUsersHandlerTest.returnsUsersWithinDateRange` assertion (expected 2, actual 3); 61 tests were skipped. Live database, two-client, and admin A4 manual verification remains for the developer.

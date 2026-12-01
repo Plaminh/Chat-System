@@ -1,12 +1,14 @@
 package com.chat.user.view;
 
 import com.chat.common.ui.ChatTheme;
-import com.chat.user.model.UserProfile;
+import com.chat.common.dto.admin.SpamReportInfo;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Window;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.Objects;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
@@ -19,17 +21,31 @@ import javax.swing.SwingConstants;
 import javax.swing.WindowConstants;
 
 public final class SpamReportDialog extends JPanel {
-  private final UserProfile reportedUser;
-  private final boolean hasPriorConversation;
+  @FunctionalInterface
+  interface ReportHandler {
+    CompletableFuture<SpamReportInfo> submit(long reportedUserId, String reason);
+  }
+
+  private final long reportedUserId;
+  private final String username;
+  private final String fullName;
+  private final ReportHandler reportHandler;
   private final JTextArea reasonField = new JTextArea(5, 36);
   private final JLabel feedbackLabel = new JLabel(" ", SwingConstants.LEFT);
+  private final JButton submitButton = ChatTheme.createPrimaryButton("Submit Report");
   private JDialog dialog;
   private boolean reportSubmitted;
 
-  public SpamReportDialog(UserProfile reportedUser, boolean hasPriorConversation) {
+  public SpamReportDialog(
+      long reportedUserId, String username, String fullName, ReportHandler reportHandler) {
     super(new BorderLayout(ChatTheme.SPACE_MD, ChatTheme.SPACE_MD));
-    this.reportedUser = Objects.requireNonNull(reportedUser, "reportedUser");
-    this.hasPriorConversation = hasPriorConversation;
+    if (reportedUserId <= 0) {
+      throw new IllegalArgumentException("reportedUserId must be positive");
+    }
+    this.reportedUserId = reportedUserId;
+    this.username = Objects.requireNonNull(username, "username");
+    this.fullName = Objects.requireNonNull(fullName, "fullName");
+    this.reportHandler = Objects.requireNonNull(reportHandler, "reportHandler");
     buildContent();
   }
 
@@ -57,20 +73,37 @@ public final class SpamReportDialog extends JPanel {
   }
 
   void submitReport() {
-    if (!hasPriorConversation) {
-      showFeedback(
-          "You can only report an account after a conversation has taken place.",
-          ChatTheme.DANGER);
-      return;
-    }
-    if (reasonField.getText().trim().isEmpty()) {
+    String reason = reasonField.getText().trim();
+    if (reason.isEmpty()) {
       showFeedback("Enter a reason for the report before continuing.", ChatTheme.DANGER);
       return;
     }
-    reportSubmitted = true;
-    showFeedback(
-        "Sample report recorded in the UI; it was not sent to the server.",
-        ChatTheme.SUCCESS);
+    submitButton.setEnabled(false);
+    showFeedback("Submitting report...", ChatTheme.TEXT_MUTED);
+    try {
+      reportHandler
+          .submit(reportedUserId, reason)
+          .whenComplete(
+              (report, error) ->
+                  javax.swing.SwingUtilities.invokeLater(
+                      () -> {
+                        if (error != null) {
+                          submitButton.setEnabled(true);
+                          showFeedback(errorMessage(error), ChatTheme.DANGER);
+                        } else if (report == null) {
+                          submitButton.setEnabled(true);
+                          showFeedback("The server returned no report details.", ChatTheme.DANGER);
+                        } else {
+                          reportSubmitted = true;
+                          showFeedback(
+                              "Report #" + report.spamReportId() + " submitted successfully.",
+                              ChatTheme.SUCCESS);
+                        }
+                      }));
+    } catch (RuntimeException error) {
+      submitButton.setEnabled(true);
+      showFeedback(errorMessage(error), ChatTheme.DANGER);
+    }
   }
 
   private void buildContent() {
@@ -84,9 +117,9 @@ public final class SpamReportDialog extends JPanel {
     JLabel target =
         new JLabel(
             "Reported account: "
-                + reportedUser.fullName()
+                + fullName
                 + "  •  @"
-                + reportedUser.username());
+                + username);
     target.setFont(ChatTheme.FONT_BODY_BOLD);
     target.setForeground(ChatTheme.TEXT_SECONDARY);
     JLabel reasonLabel = new JLabel("Reason for report");
@@ -113,13 +146,12 @@ public final class SpamReportDialog extends JPanel {
     feedbackLabel.setForeground(ChatTheme.DANGER);
     JButton cancel = ChatTheme.createSecondaryButton("Cancel");
     cancel.addActionListener(event -> closeDialog());
-    JButton submit = ChatTheme.createPrimaryButton("Submit Sample Report");
-    submit.addActionListener(event -> submitReport());
+    submitButton.addActionListener(event -> submitReport());
     JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT));
     actions.setOpaque(false);
     actions.add(feedbackLabel);
     actions.add(cancel);
-    actions.add(submit);
+    actions.add(submitButton);
 
     JPanel content = new JPanel(new BorderLayout(ChatTheme.SPACE_MD, ChatTheme.SPACE_MD));
     content.setOpaque(false);
@@ -138,5 +170,13 @@ public final class SpamReportDialog extends JPanel {
   private void showFeedback(String message, Color color) {
     feedbackLabel.setText(message);
     feedbackLabel.setForeground(color);
+  }
+
+  private static String errorMessage(Throwable error) {
+    Throwable cause = error;
+    while (cause instanceof CompletionException && cause.getCause() != null) {
+      cause = cause.getCause();
+    }
+    return cause.getMessage() == null ? "The report could not be submitted." : cause.getMessage();
   }
 }

@@ -107,6 +107,7 @@ class ChatWorkspacePanelTest {
             42, ConversationType.DIRECT, null, peer, false, null, OffsetDateTime.now());
     AtomicReference<ActionType> lastAction = new AtomicReference<>();
     AtomicReference<SendMessageRequest> sentRequest = new AtomicReference<>();
+    AtomicReference<Conversation> reportedConversation = new AtomicReference<>();
     ChatWorkspacePanel panel =
         new ChatWorkspacePanel(
             "me",
@@ -137,9 +138,11 @@ class ChatWorkspacePanelTest {
                   new ResponseEnvelope("request", true, mapper.valueToTree(data), null, null));
             });
 
+    panel.setSpamReportHandler(reportedConversation::set);
     panel.openConversationFor(peer.userId(), peer.username(), peer.fullName());
     flushUi();
     flushUi();
+    findButton(panel, "Report Spam").doClick();
     panel.getComposer().setText("sent over socket");
     panel.sendSampleMessage();
     flushUi();
@@ -148,6 +151,7 @@ class ChatWorkspacePanelTest {
     assertEquals(42, sentRequest.get().conversationId());
     assertEquals("sent over socket", sentRequest.get().body());
     assertEquals("sent over socket", panel.getSelectedConversation().messages().get(0).content());
+    assertEquals(9, reportedConversation.get().peerUserId());
   }
 
   @Test
