@@ -15,13 +15,14 @@ import com.chat.common.enums.ErrorCode;
 import com.chat.common.enums.UserRole;
 import com.chat.server.config.ProtocolConfig;
 import com.chat.server.handler.impl.OpenDirectConversationHandler;
+import com.chat.server.session.OnlineSessionRegistry;
 import com.chat.server.session.SessionContext;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Import;
 
-@Import({ProtocolConfig.class, OpenDirectConversationHandler.class})
+@Import({ProtocolConfig.class, OpenDirectConversationHandler.class, OnlineSessionRegistry.class})
 class OpenDirectConversationHandlerIntegrationTest extends RepositoryTestSupport {
   @Autowired ObjectMapper mapper;
   @Autowired UserBlockRepository userBlocks;

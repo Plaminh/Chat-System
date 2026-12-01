@@ -1,5 +1,6 @@
 package com.chat.user.view;
 
+import com.chat.common.dto.common.PageResult;
 import com.chat.common.ui.ChatTheme;
 import com.chat.user.model.ChatHistoryActions;
 import com.chat.user.model.ChatMessage;
@@ -14,6 +15,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
@@ -30,6 +32,22 @@ import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 
 public final class ChatHistorySearchPanel extends JPanel {
+  @FunctionalInterface
+  public interface SearchHandler {
+    CompletableFuture<PageResult<SearchResult>> search(
+        String query, Scope scope, Conversation currentConversation, int page);
+  }
+
+  @FunctionalInterface
+  public interface MessageActionHandler {
+    CompletableFuture<Void> deleteForMe(Conversation conversation, List<String> messageIds);
+  }
+
+  @FunctionalInterface
+  public interface ClearHistoryHandler {
+    CompletableFuture<Void> clear(Conversation conversation);
+  }
+
   public enum Scope {
     ALL("All conversations"),
     CURRENT("Current conversation");
@@ -49,9 +67,7 @@ public final class ChatHistorySearchPanel extends JPanel {
   public record SearchResult(Conversation conversation, ChatMessage message) {}
 
   public record ActionConfirmation(
-      ChatHistoryActions.Action action,
-      int messageCount,
-      List<String> conversationNames) {
+      ChatHistoryActions.Action action, int messageCount, List<String> conversationNames) {
     public ActionConfirmation {
       conversationNames = List.copyOf(conversationNames);
     }
@@ -62,14 +78,23 @@ public final class ChatHistorySearchPanel extends JPanel {
   private final String currentUsername;
   private final Consumer<SearchResult> navigationHandler;
   private final Predicate<ActionConfirmation> confirmationHandler;
+  private final SearchHandler searchHandler;
+  private final MessageActionHandler messageActionHandler;
+  private final ClearHistoryHandler clearHistoryHandler;
   private final ChatHistoryActions actions = new ChatHistoryActions();
   private final JTextField searchField = ChatTheme.createTextField(28);
   private final JComboBox<Scope> scope = new JComboBox<>(Scope.values());
+  private final JButton searchButton = ChatTheme.createPrimaryButton("Search");
   private final JPanel resultsPanel = new JPanel();
   private final Map<SearchResult, JCheckBox> selectionByResult = new LinkedHashMap<>();
   private final JLabel feedbackLabel = new JLabel(" ", SwingConstants.LEFT);
-  private final JButton unsendButton = ChatTheme.createDangerButton("Unsend Message");
+  private final JButton previousPageButton = ChatTheme.createSecondaryButton("Previous");
+  private final JButton nextPageButton = ChatTheme.createSecondaryButton("Next");
   private List<SearchResult> visibleResults = List.of();
+  private List<SearchResult> localResults = List.of();
+  private int currentPage;
+  private int totalPages;
+  private long searchSequence;
   private Runnable backHandler =
       () -> showFeedback("Return to the conversation from navigation.", ChatTheme.TEXT_MUTED);
 
@@ -79,15 +104,41 @@ public final class ChatHistorySearchPanel extends JPanel {
       String currentUsername,
       Consumer<SearchResult> navigationHandler,
       Predicate<ActionConfirmation> confirmationHandler) {
+    this(
+        conversations,
+        currentConversation,
+        currentUsername,
+        navigationHandler,
+        confirmationHandler,
+        null,
+        null,
+        null);
+  }
+
+  public ChatHistorySearchPanel(
+      List<Conversation> conversations,
+      Conversation currentConversation,
+      String currentUsername,
+      Consumer<SearchResult> navigationHandler,
+      Predicate<ActionConfirmation> confirmationHandler,
+      SearchHandler searchHandler,
+      MessageActionHandler messageActionHandler,
+      ClearHistoryHandler clearHistoryHandler) {
     super(new BorderLayout(ChatTheme.SPACE_MD, ChatTheme.SPACE_MD));
     this.conversations = new ArrayList<>(Objects.requireNonNull(conversations, "conversations"));
     this.currentConversation = currentConversation;
     this.currentUsername = Objects.requireNonNull(currentUsername, "currentUsername");
     this.navigationHandler = Objects.requireNonNull(navigationHandler, "navigationHandler");
-    this.confirmationHandler =
-        Objects.requireNonNull(confirmationHandler, "confirmationHandler");
+    this.confirmationHandler = Objects.requireNonNull(confirmationHandler, "confirmationHandler");
+    this.searchHandler = searchHandler;
+    this.messageActionHandler = messageActionHandler;
+    this.clearHistoryHandler = clearHistoryHandler;
     buildContent();
-    renderResults();
+    if (searchHandler == null) {
+      renderResults();
+    } else {
+      renderVisibleResults(true);
+    }
   }
 
   JTextField getSearchField() {
@@ -106,8 +157,8 @@ public final class ChatHistorySearchPanel extends JPanel {
     return feedbackLabel;
   }
 
-  javax.swing.JButton getUnsendButton() {
-    return unsendButton;
+  javax.swing.JButton getSearchButton() {
+    return searchButton;
   }
 
   public void setBackHandler(Runnable backHandler) {
@@ -120,7 +171,6 @@ public final class ChatHistorySearchPanel extends JPanel {
       throw new IllegalArgumentException("Search result is not visible");
     }
     selected.setSelected(true);
-    updateUnsendAvailability();
   }
 
   void applySelectedMessageAction(ChatHistoryActions.Action action) {
@@ -140,22 +190,7 @@ public final class ChatHistorySearchPanel extends JPanel {
       showFeedback("Select at least one message first.", ChatTheme.DANGER);
       return;
     }
-    if (action == ChatHistoryActions.Action.UNSEND
-        && selectionByResult.entrySet().stream()
-            .filter(entry -> entry.getValue().isSelected())
-            .map(Map.Entry::getKey)
-            .anyMatch(
-                result ->
-                    !result.message().senderUsername().equalsIgnoreCase(currentUsername))) {
-      showFeedback(
-          "Unsend is available only when every selected message was sent by you.",
-          ChatTheme.DANGER);
-      updateUnsendAvailability();
-      return;
-    }
-
-    int messageCount =
-        selectedByConversation.values().stream().mapToInt(Set::size).sum();
+    int messageCount = selectedByConversation.values().stream().mapToInt(Set::size).sum();
     ActionConfirmation confirmation =
         new ActionConfirmation(
             action,
@@ -165,10 +200,36 @@ public final class ChatHistorySearchPanel extends JPanel {
       return;
     }
 
+    if (messageActionHandler != null) {
+      List<CompletableFuture<Void>> requests =
+          selectedByConversation.entrySet().stream()
+              .map(
+                  entry ->
+                      messageActionHandler.deleteForMe(
+                          entry.getKey(), List.copyOf(entry.getValue())))
+              .toList();
+      CompletableFuture.allOf(requests.toArray(CompletableFuture[]::new))
+          .whenComplete(
+              (ignored, error) ->
+                  javax.swing.SwingUtilities.invokeLater(
+                      () -> {
+                        if (error != null) {
+                          showFeedback(
+                              "Could not delete the selected message(s): " + rootMessage(error),
+                              ChatTheme.DANGER);
+                        } else {
+                          showFeedback(
+                              "Selected messages were deleted for you.", ChatTheme.SUCCESS);
+                          search();
+                        }
+                      }));
+      return;
+    }
+
     selectedByConversation.forEach(
         (conversation, messageIds) ->
             actions.applyMessageAction(action, conversation, messageIds, currentUsername));
-    showFeedback("Sample actions apply to this session only.", ChatTheme.TEXT_MUTED);
+    showFeedback("Selected messages were deleted for you.", ChatTheme.TEXT_MUTED);
     renderResults();
   }
 
@@ -185,20 +246,40 @@ public final class ChatHistorySearchPanel extends JPanel {
     if (!confirmationHandler.test(confirmation)) {
       return;
     }
+    if (clearHistoryHandler != null) {
+      clearHistoryHandler
+          .clear(currentConversation)
+          .whenComplete(
+              (ignored, error) ->
+                  javax.swing.SwingUtilities.invokeLater(
+                      () -> {
+                        if (error != null) {
+                          showFeedback(
+                              "Could not clear this conversation: " + rootMessage(error),
+                              ChatTheme.DANGER);
+                        } else {
+                          showFeedback(
+                              "Conversation history was cleared for you.", ChatTheme.SUCCESS);
+                          search();
+                        }
+                      }));
+      return;
+    }
     actions.clearHistory(currentConversation);
-    showFeedback("Sample history was cleared from this session.", ChatTheme.TEXT_MUTED);
+    showFeedback("Conversation history was cleared for you.", ChatTheme.TEXT_MUTED);
     renderResults();
   }
 
   private void buildContent() {
     setBackground(ChatTheme.CANVAS_BG);
-    setBorder(BorderFactory.createEmptyBorder(
-        ChatTheme.SPACE_MD, ChatTheme.SPACE_MD, ChatTheme.SPACE_MD, ChatTheme.SPACE_MD));
+    setBorder(
+        BorderFactory.createEmptyBorder(
+            ChatTheme.SPACE_MD, ChatTheme.SPACE_MD, ChatTheme.SPACE_MD, ChatTheme.SPACE_MD));
 
     JLabel title = new JLabel("Search Message History");
     title.setFont(ChatTheme.FONT_TITLE);
     title.setForeground(ChatTheme.TEXT_PRIMARY);
-    JLabel subtitle = new JLabel("Search messages across your sample conversations.");
+    JLabel subtitle = new JLabel("Search messages in your conversations.");
     subtitle.setFont(ChatTheme.FONT_BODY);
     subtitle.setForeground(ChatTheme.TEXT_MUTED);
     JPanel titleBlock = new JPanel(new GridLayout(0, 1, 0, ChatTheme.SPACE_XS));
@@ -209,17 +290,17 @@ public final class ChatHistorySearchPanel extends JPanel {
     searchField.putClientProperty("JTextField.placeholderText", "Enter a message keyword");
     scope.setFont(ChatTheme.FONT_BODY);
     scope.setEnabled(currentConversation != null);
-    scope.addActionListener(event -> renderResults());
+    scope.addActionListener(event -> search());
+    searchButton.addActionListener(event -> search());
+    searchField.addActionListener(event -> search());
     JPanel filters = new JPanel(new FlowLayout(FlowLayout.LEFT, ChatTheme.SPACE_SM, 0));
     filters.setOpaque(false);
     filters.add(scope);
     filters.add(searchField);
+    filters.add(searchButton);
     JButton deleteForMe = ChatTheme.createDangerButton("Delete for Me");
     deleteForMe.addActionListener(
         event -> applySelectedMessageAction(ChatHistoryActions.Action.DELETE_FOR_ME));
-    unsendButton.addActionListener(
-        event -> applySelectedMessageAction(ChatHistoryActions.Action.UNSEND));
-    unsendButton.setToolTipText("Select only messages sent by you to enable Unsend.");
     JButton clearHistory = ChatTheme.createDangerButton("Clear Conversation History");
     clearHistory.addActionListener(event -> clearCurrentHistory());
     JButton back = ChatTheme.createSecondaryButton("Back to Chat");
@@ -228,7 +309,6 @@ public final class ChatHistorySearchPanel extends JPanel {
     actionsRow.setOpaque(false);
     actionsRow.add(back);
     actionsRow.add(deleteForMe);
-    actionsRow.add(unsendButton);
     actionsRow.add(clearHistory);
 
     JPanel heading = new JPanel(new BorderLayout(ChatTheme.SPACE_MD, ChatTheme.SPACE_MD));
@@ -247,25 +327,44 @@ public final class ChatHistorySearchPanel extends JPanel {
 
     feedbackLabel.setFont(ChatTheme.FONT_SMALL);
     feedbackLabel.setForeground(ChatTheme.TEXT_MUTED);
+    JPanel footer = new JPanel(new BorderLayout());
+    footer.setOpaque(false);
+    JPanel pageControls = new JPanel(new FlowLayout(FlowLayout.RIGHT, ChatTheme.SPACE_XS, 0));
+    pageControls.setOpaque(false);
+    previousPageButton.addActionListener(event -> changePage(currentPage - 1));
+    nextPageButton.addActionListener(event -> changePage(currentPage + 1));
+    pageControls.add(previousPageButton);
+    pageControls.add(nextPageButton);
+    footer.add(feedbackLabel, BorderLayout.CENTER);
+    footer.add(pageControls, BorderLayout.EAST);
     add(heading, BorderLayout.NORTH);
     add(scroll, BorderLayout.CENTER);
-    add(feedbackLabel, BorderLayout.SOUTH);
-    searchField.getDocument().addDocumentListener(new DocumentListener() {
-      @Override
-      public void insertUpdate(DocumentEvent event) {
-        renderResults();
-      }
+    add(footer, BorderLayout.SOUTH);
+    searchField
+        .getDocument()
+        .addDocumentListener(
+            new DocumentListener() {
+              @Override
+              public void insertUpdate(DocumentEvent event) {
+                if (searchHandler == null) {
+                  renderResults();
+                }
+              }
 
-      @Override
-      public void removeUpdate(DocumentEvent event) {
-        renderResults();
-      }
+              @Override
+              public void removeUpdate(DocumentEvent event) {
+                if (searchHandler == null) {
+                  renderResults();
+                }
+              }
 
-      @Override
-      public void changedUpdate(DocumentEvent event) {
-        renderResults();
-      }
-    });
+              @Override
+              public void changedUpdate(DocumentEvent event) {
+                if (searchHandler == null) {
+                  renderResults();
+                }
+              }
+            });
   }
 
   private void renderResults() {
@@ -274,7 +373,7 @@ public final class ChatHistorySearchPanel extends JPanel {
     if (scope.getSelectedItem() == Scope.CURRENT && currentConversation != null) {
       searchConversations = List.of(currentConversation);
     }
-    visibleResults =
+    localResults =
         query.isEmpty()
             ? List.of()
             : searchConversations.stream()
@@ -282,14 +381,96 @@ public final class ChatHistorySearchPanel extends JPanel {
                     conversation ->
                         conversation.messages().stream()
                             .filter(message -> !message.removedForCurrentUser())
-                            .filter(message -> message.displayContent().toLowerCase(Locale.ROOT)
-                                .contains(query))
+                            .filter(
+                                message ->
+                                    message
+                                        .displayContent()
+                                        .toLowerCase(Locale.ROOT)
+                                        .contains(query))
                             .map(message -> new SearchResult(conversation, message)))
                 .toList();
 
+    totalPages = localResults.isEmpty() ? 0 : (localResults.size() + 49) / 50;
+    currentPage = 0;
+    visibleResults = localPage(0);
+    renderVisibleResults(query.isEmpty());
+  }
+
+  private void search() {
+    String query = searchField.getText().trim();
+    if (query.isEmpty()) {
+      visibleResults = List.of();
+      currentPage = 0;
+      totalPages = 0;
+      renderVisibleResults(true);
+      return;
+    }
+    if (searchHandler == null) {
+      renderResults();
+      return;
+    }
+
+    long sequence = ++searchSequence;
+    currentPage = 0;
+    showFeedback("Searching the server...", ChatTheme.TEXT_MUTED);
+    requestPage(sequence, query, 0);
+  }
+
+  private void changePage(int nextPage) {
+    if (nextPage < 0 || nextPage >= totalPages) {
+      return;
+    }
+    currentPage = nextPage;
+    if (searchHandler == null) {
+      renderLocalPage();
+    } else {
+      long sequence = ++searchSequence;
+      requestPage(sequence, searchField.getText().trim(), nextPage);
+    }
+  }
+
+  private void requestPage(long sequence, String query, int page) {
+    Scope selectedScope = (Scope) scope.getSelectedItem();
+    searchHandler
+        .search(query, selectedScope, currentConversation, page)
+        .whenComplete(
+            (result, error) ->
+                javax.swing.SwingUtilities.invokeLater(
+                    () -> {
+                      if (sequence != searchSequence) {
+                        return;
+                      }
+                      if (error != null || result == null) {
+                        visibleResults = List.of();
+                        totalPages = 0;
+                        showFeedback("Search failed: " + rootMessage(error), ChatTheme.DANGER);
+                        renderVisibleResults(false);
+                        return;
+                      }
+                      visibleResults = result.items();
+                      currentPage = result.page();
+                      totalPages = result.totalPages();
+                      renderVisibleResults(false);
+                      showFeedback(
+                          result.totalItems() + " matching message(s).", ChatTheme.TEXT_MUTED);
+                    }));
+  }
+
+  private void renderLocalPage() {
+    visibleResults = localPage(currentPage);
+    renderVisibleResults(false);
+  }
+
+  private List<SearchResult> localPage(int page) {
+    int from = Math.min(page * 50, localResults.size());
+    int to = Math.min(from + 50, localResults.size());
+    return List.copyOf(localResults.subList(from, to));
+  }
+
+  private void renderVisibleResults(boolean emptyQuery) {
     selectionByResult.clear();
     resultsPanel.removeAll();
-    if (query.isEmpty()) {
+    if (emptyQuery) {
       resultsPanel.add(emptyState("Enter a keyword to search message history."));
     } else if (visibleResults.isEmpty()) {
       resultsPanel.add(emptyState("No matching messages found."));
@@ -298,7 +479,6 @@ public final class ChatHistorySearchPanel extends JPanel {
         JCheckBox selected = new JCheckBox(result.message().displayContent());
         selected.setFont(ChatTheme.FONT_BODY);
         selected.setOpaque(false);
-        selected.addActionListener(event -> updateUnsendAvailability());
         selectionByResult.put(result, selected);
         resultsPanel.add(createResultRow(result, selected));
         resultsPanel.add(javax.swing.Box.createVerticalStrut(ChatTheme.SPACE_SM));
@@ -306,7 +486,8 @@ public final class ChatHistorySearchPanel extends JPanel {
     }
     resultsPanel.revalidate();
     resultsPanel.repaint();
-    updateUnsendAvailability();
+    previousPageButton.setEnabled(currentPage > 0);
+    nextPageButton.setEnabled(currentPage + 1 < totalPages);
   }
 
   private JPanel createResultRow(SearchResult result, JCheckBox selected) {
@@ -334,8 +515,9 @@ public final class ChatHistorySearchPanel extends JPanel {
     JLabel label = new JLabel(text);
     label.setFont(ChatTheme.FONT_BODY);
     label.setForeground(ChatTheme.TEXT_MUTED);
-    label.setBorder(BorderFactory.createEmptyBorder(
-        ChatTheme.SPACE_LG, ChatTheme.SPACE_MD, ChatTheme.SPACE_LG, ChatTheme.SPACE_MD));
+    label.setBorder(
+        BorderFactory.createEmptyBorder(
+            ChatTheme.SPACE_LG, ChatTheme.SPACE_MD, ChatTheme.SPACE_LG, ChatTheme.SPACE_MD));
     return label;
   }
 
@@ -344,27 +526,14 @@ public final class ChatHistorySearchPanel extends JPanel {
     feedbackLabel.setForeground(color);
   }
 
-  private void updateUnsendAvailability() {
-    List<SearchResult> selected =
-        selectionByResult.entrySet().stream()
-            .filter(entry -> entry.getValue().isSelected())
-            .map(Map.Entry::getKey)
-            .toList();
-    boolean allOwned =
-        !selected.isEmpty()
-            && selected.stream()
-                .allMatch(
-                    result ->
-                        result.message().senderUsername().equalsIgnoreCase(currentUsername));
-    unsendButton.setEnabled(allOwned);
-    if (!selected.isEmpty() && !allOwned) {
-      showFeedback(
-          "Unsend is available only when every selected message was sent by you.",
-          ChatTheme.DANGER);
-    } else if (allOwned) {
-      showFeedback("Selected messages were sent by you.", ChatTheme.TEXT_MUTED);
-    } else {
-      showFeedback("Select messages sent by you to enable Unsend.", ChatTheme.TEXT_MUTED);
+  private static String rootMessage(Throwable error) {
+    if (error == null) {
+      return "no results were returned";
     }
+    Throwable root = error;
+    while (root.getCause() != null) {
+      root = root.getCause();
+    }
+    return root.getMessage() == null ? root.getClass().getSimpleName() : root.getMessage();
   }
 }

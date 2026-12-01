@@ -2067,4 +2067,22 @@ Kept: `PasswordRecoveryHandler`, `common` DTOs/actions, the database schema, and
 
 Rejected: Requiring every developer and the release package to hold real SMTP credentials; committing or pushing.
 
-By hand: `mvn -pl server -am verify` passed with PostgreSQL running (server 181 tests, none skipped). Before the fix, `server.jar` without SMTP stopped with "JavaMailSender ... could not be found". After the fix, a live `server.jar` with only database settings started, a reset for a temporary registered account returned `INTERNAL_ERROR` and the old password still signed in (rollback), and an unknown email returned success; the temporary account was deleted afterwards. Spotless check passed for the two changed Java files. 
+By hand: `mvn -pl server -am verify` passed with PostgreSQL running (server 181 tests, none skipped). Before the fix, `server.jar` without SMTP stopped with "JavaMailSender ... could not be found". After the fix, a live `server.jar` with only database settings started, a reset for a temporary registered account returned `INTERNAL_ERROR` and the old password still signed in (rollback), and an unknown email returned success; the temporary account was deleted afterwards. Spotless check passed for the two changed Java files.
+
+## 2026-12-01 — U11: direct chat, history, search, and writing assistance
+
+Tool: Copilot SDK in VS Code.
+
+Asked for: Implement U11 before U10; keep the chat history private per user, support realtime and offline delivery, search/navigation, and server-side writing assistance.
+
+Changed:
+- Common: added the group-approved `directPeer` field to `ConversationSummary` and documented it for `OPEN_DIRECT_CONVERSATION` and `LIST_CONVERSATIONS`.
+- Server: added JDBC-backed handlers for conversation/message listing, send, per-user deletion, clear-history, scoped/global search, and writing assistance. Direct messages are persisted before an online recipient event is sent; two-way blocks reject sends.
+- User client: connected chat, inbox preview, search/navigation, delete/clear, and writing assistance to `SocketClient`; added older-history paging and retained search hits while history pages load.
+- Configuration: documented optional OpenAI-compatible provider settings in `config/server.properties.example`; the actual API key remains server-side and no local `server.properties` or `.env` was added.
+
+Kept: the database schema and existing protocol action names; no merge or U10 implementation was included in this U11 change.
+
+Rejected: committing a provider key, changing the local server configuration, or running `mvn spotless:apply`.
+
+By hand: Targeted U11 tests passed (23 user-client tests; 1 writing-provider test passed; 7 PostgreSQL integration tests were skipped because the database was unavailable). The U11 Java files passed file-scoped `spotless:check`. Root `mvn clean verify` was attempted and failed in the unrelated `AdminListUsersHandlerTest.returnsUsersWithinDateRange` assertion (expected 2, actual 3); 59 tests were skipped. Manual UI/live-database verification remains for the developer.

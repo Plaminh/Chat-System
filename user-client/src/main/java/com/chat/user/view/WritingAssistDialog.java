@@ -1,5 +1,6 @@
 package com.chat.user.view;
 
+import com.chat.common.enums.WritingAssistMode;
 import com.chat.common.ui.ChatTheme;
 import java.awt.BorderLayout;
 import java.awt.Color;
@@ -8,6 +9,8 @@ import java.awt.FlowLayout;
 import java.awt.GridLayout;
 import java.awt.Window;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
@@ -39,19 +42,25 @@ public final class WritingAssistDialog extends JPanel {
 
   private final String originalDraft;
   private final Consumer<String> acceptHandler;
+  private final BiFunction<WritingAssistMode, String, CompletableFuture<String>> requestHandler;
   private final JComboBox<Mode> modeSelector = new JComboBox<>(Mode.values());
   private final JTextArea originalDraftView = new JTextArea(4, 36);
   private final JTextArea preview = new JTextArea(5, 36);
   private final JLabel feedbackLabel = new JLabel(" ", SwingConstants.LEFT);
+  private final JButton generateButton = ChatTheme.createPrimaryButton("Generate");
+  private final JButton acceptButton = ChatTheme.createPrimaryButton("Insert into Composer");
   private JDialog dialog;
   private boolean accepted;
 
-  public WritingAssistDialog(String draft, Consumer<String> acceptHandler) {
+  public WritingAssistDialog(
+      String draft,
+      BiFunction<WritingAssistMode, String, CompletableFuture<String>> requestHandler,
+      Consumer<String> acceptHandler) {
     super(new BorderLayout(ChatTheme.SPACE_MD, ChatTheme.SPACE_MD));
     this.originalDraft = Objects.requireNonNull(draft, "draft");
+    this.requestHandler = Objects.requireNonNull(requestHandler, "requestHandler");
     this.acceptHandler = Objects.requireNonNull(acceptHandler, "acceptHandler");
     buildContent();
-    updatePreview();
   }
 
   public JDialog createDialog(Window owner) {
@@ -77,6 +86,10 @@ public final class WritingAssistDialog extends JPanel {
     return feedbackLabel;
   }
 
+  JButton getGenerateButton() {
+    return generateButton;
+  }
+
   boolean isAccepted() {
     return accepted;
   }
@@ -89,8 +102,41 @@ public final class WritingAssistDialog extends JPanel {
     }
     acceptHandler.accept(proposed);
     accepted = true;
-    showFeedback("Sample preview accepted in the composer.", ChatTheme.SUCCESS);
+    showFeedback("Suggestion inserted in the composer.", ChatTheme.SUCCESS);
     closeDialog();
+  }
+
+  void generateSuggestion() {
+    Mode mode = (Mode) modeSelector.getSelectedItem();
+    if (mode == null) {
+      showFeedback("Choose a writing-assistance mode.", ChatTheme.DANGER);
+      return;
+    }
+    WritingAssistMode requestMode =
+        mode == Mode.SUGGEST ? WritingAssistMode.SUGGEST : WritingAssistMode.REVISE;
+    generateButton.setEnabled(false);
+    acceptButton.setEnabled(false);
+    preview.setText("");
+    showFeedback("Requesting a suggestion from the server...", ChatTheme.TEXT_MUTED);
+    requestHandler
+        .apply(requestMode, originalDraft)
+        .whenComplete(
+            (suggestion, error) ->
+                javax.swing.SwingUtilities.invokeLater(
+                    () -> {
+                      generateButton.setEnabled(true);
+                      if (error != null || suggestion == null || suggestion.isBlank()) {
+                        showFeedback(
+                            error == null
+                                ? "The server returned an empty suggestion."
+                                : rootMessage(error),
+                            ChatTheme.DANGER);
+                        return;
+                      }
+                      preview.setText(suggestion);
+                      acceptButton.setEnabled(true);
+                      showFeedback("Suggestion ready.", ChatTheme.SUCCESS);
+                    }));
   }
 
   private void buildContent() {
@@ -107,10 +153,11 @@ public final class WritingAssistDialog extends JPanel {
     preview.setLineWrap(true);
     preview.setWrapStyleWord(true);
     preview.setFont(ChatTheme.FONT_BODY);
-    preview.setBorder(BorderFactory.createCompoundBorder(
-        BorderFactory.createLineBorder(ChatTheme.PRIMARY),
-        BorderFactory.createEmptyBorder(ChatTheme.SPACE_SM, ChatTheme.SPACE_SM,
-            ChatTheme.SPACE_SM, ChatTheme.SPACE_SM)));
+    preview.setBorder(
+        BorderFactory.createCompoundBorder(
+            BorderFactory.createLineBorder(ChatTheme.PRIMARY),
+            BorderFactory.createEmptyBorder(
+                ChatTheme.SPACE_SM, ChatTheme.SPACE_SM, ChatTheme.SPACE_SM, ChatTheme.SPACE_SM)));
 
     JLabel title = new JLabel("Message Writing Assistant", SwingConstants.CENTER);
     title.setFont(ChatTheme.FONT_TITLE);
@@ -119,7 +166,6 @@ public final class WritingAssistDialog extends JPanel {
     modeLabel.setFont(ChatTheme.FONT_BODY_BOLD);
     modeLabel.setForeground(ChatTheme.TEXT_SECONDARY);
     modeSelector.setFont(ChatTheme.FONT_BODY);
-    modeSelector.addActionListener(event -> updatePreview());
 
     JPanel modeRow = new JPanel(new BorderLayout(ChatTheme.SPACE_SM, 0));
     modeRow.setOpaque(false);
@@ -142,7 +188,7 @@ public final class WritingAssistDialog extends JPanel {
     content.add(textBlocks, BorderLayout.CENTER);
 
     JLabel disclaimer =
-        new JLabel("Local sample only; no language model or external service is called.");
+        new JLabel("Your draft is sent to the configured server-side language-model provider.");
     disclaimer.setFont(ChatTheme.FONT_SMALL);
     disclaimer.setForeground(ChatTheme.TEXT_MUTED);
     feedbackLabel.setFont(ChatTheme.FONT_SMALL);
@@ -154,12 +200,14 @@ public final class WritingAssistDialog extends JPanel {
 
     JButton discard = ChatTheme.createSecondaryButton("Discard");
     discard.addActionListener(event -> closeDialog());
-    JButton accept = ChatTheme.createPrimaryButton("Insert into Composer");
-    accept.addActionListener(event -> acceptPreview());
+    generateButton.addActionListener(event -> generateSuggestion());
+    acceptButton.addActionListener(event -> acceptPreview());
+    acceptButton.setEnabled(false);
     JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT));
     actions.setOpaque(false);
     actions.add(discard);
-    actions.add(accept);
+    actions.add(generateButton);
+    actions.add(acceptButton);
     JPanel footer = new JPanel(new BorderLayout(ChatTheme.SPACE_SM, ChatTheme.SPACE_SM));
     footer.setOpaque(false);
     footer.add(footerInfo, BorderLayout.CENTER);
@@ -180,24 +228,6 @@ public final class WritingAssistDialog extends JPanel {
     return block;
   }
 
-  private void updatePreview() {
-    Mode mode = (Mode) modeSelector.getSelectedItem();
-    String draft = originalDraft.trim().replaceAll("\\s+", " ");
-    String proposed;
-    if (mode == Mode.SUGGEST) {
-      proposed =
-          draft.isEmpty()
-              ? "Could you share a little more detail so everyone has the full context?"
-              : draft + " Thanks for sharing.";
-    } else {
-      proposed =
-          draft.isEmpty()
-              ? "Hi, could you share a little more information?"
-              : "I would like to share: " + draft;
-    }
-    preview.setText(proposed);
-  }
-
   private void closeDialog() {
     if (dialog != null) {
       dialog.dispose();
@@ -207,5 +237,13 @@ public final class WritingAssistDialog extends JPanel {
   private void showFeedback(String message, Color color) {
     feedbackLabel.setText(message);
     feedbackLabel.setForeground(color);
+  }
+
+  private static String rootMessage(Throwable error) {
+    Throwable root = error;
+    while (root.getCause() != null) {
+      root = root.getCause();
+    }
+    return root.getMessage() == null ? root.getClass().getSimpleName() : root.getMessage();
   }
 }

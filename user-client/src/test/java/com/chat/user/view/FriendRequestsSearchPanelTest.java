@@ -35,15 +35,14 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 class FriendRequestsSearchPanelTest {
-  private static final OffsetDateTime CREATED_AT =
-      OffsetDateTime.parse("2026-01-02T03:04:05Z");
+  private static final OffsetDateTime CREATED_AT = OffsetDateTime.parse("2026-01-02T03:04:05Z");
   private final ObjectMapper mapper = JsonMapper.builder().addModule(new JavaTimeModule()).build();
 
   @Test
@@ -65,8 +64,7 @@ class FriendRequestsSearchPanelTest {
     flushEdt();
 
     assertEquals(ActionType.RESPOND_FRIEND_REQUEST, sentAction.get());
-    FriendRequestDecisionRequest payload =
-        (FriendRequestDecisionRequest) sentPayload.get();
+    FriendRequestDecisionRequest payload = (FriendRequestDecisionRequest) sentPayload.get();
     assertEquals(41L, payload.friendRequestId());
     assertEquals(FriendRequestDecision.ACCEPT, payload.decision());
     assertEquals(1, acceptedCallback.get());
@@ -220,7 +218,13 @@ class FriendRequestsSearchPanelTest {
                 case SEARCH_USERS -> new PageResult<>(results, 0, 50, results.size(), 1);
                 case OPEN_DIRECT_CONVERSATION ->
                     new ConversationSummary(
-                        42, ConversationType.DIRECT, null, false, null, CREATED_AT);
+                        42,
+                        ConversationType.DIRECT,
+                        null,
+                        summary(7, "minh"),
+                        false,
+                        null,
+                        CREATED_AT);
                 case SEND_FRIEND_REQUEST ->
                     new FriendRequestInfo(
                         5,
@@ -271,12 +275,7 @@ class FriendRequestsSearchPanelTest {
                         status);
               }
               return CompletableFuture.completedFuture(
-                  new ResponseEnvelope(
-                      "request",
-                      true,
-                      mapper.valueToTree(data),
-                      null,
-                      null));
+                  new ResponseEnvelope("request", true, mapper.valueToTree(data), null, null));
             },
             new HashSet<>(),
             new HashSet<>(),

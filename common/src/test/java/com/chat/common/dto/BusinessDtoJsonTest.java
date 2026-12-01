@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.chat.common.dto.auth.LoginRequest;
+import com.chat.common.dto.chat.ConversationSummary;
 import com.chat.common.dto.chat.MessageInfo;
 import com.chat.common.dto.chat.SendMessageRequest;
 import com.chat.common.dto.common.PageRequest;
@@ -15,6 +16,7 @@ import com.chat.common.dto.statistics.MonthlyCount;
 import com.chat.common.dto.user.UserSummary;
 import com.chat.common.dto.writing.WritingAssistRequest;
 import com.chat.common.enums.AccountStatus;
+import com.chat.common.enums.ConversationType;
 import com.chat.common.enums.PresenceStatus;
 import com.chat.common.enums.WritingAssistMode;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -48,6 +50,11 @@ class BusinessDtoJsonTest {
   void roundTripsChatGroupStatisticsAndWritingPayloads() throws Exception {
     UserSummary sender =
         new UserSummary(1, "alice", "Alice Nguyen", AccountStatus.ACTIVE, PresenceStatus.ONLINE);
+    ConversationSummary direct =
+        new ConversationSummary(
+            20, ConversationType.DIRECT, null, sender, false, null, OffsetDateTime.now());
+    assertEquals(
+        direct, mapper.readValue(mapper.writeValueAsString(direct), ConversationSummary.class));
     MessageInfo message =
         new MessageInfo(
             10,

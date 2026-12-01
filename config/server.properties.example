@@ -21,3 +21,9 @@ CHAT_SERVER_PORT=5050
 #spring.mail.properties.mail.smtp.connectiontimeout=10000
 #spring.mail.properties.mail.smtp.timeout=10000
 #spring.mail.properties.mail.smtp.writetimeout=10000
+
+# Optional OpenAI-compatible writing assistance. Configure only on the server.
+# User drafts are sent to this provider when the user requests writing assistance.
+#chat.writing-assistance.api-key=replace-with-your-provider-key
+#chat.writing-assistance.endpoint=https://api.openai.com/v1/chat/completions
+#chat.writing-assistance.model=gpt-4o-mini

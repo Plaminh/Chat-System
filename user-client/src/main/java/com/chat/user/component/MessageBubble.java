@@ -28,8 +28,7 @@ public final class MessageBubble extends JPanel {
             BorderFactory.createLineBorder(ownMessage ? ChatTheme.PRIMARY : ChatTheme.BORDER),
             BorderFactory.createEmptyBorder(10, 12, 8, 12)));
 
-    String content =
-        message.unsent() ? "This message was unsent in the sample UI." : message.content();
+    String content = message.unsent() ? "This message was unsent." : message.content();
     JTextArea text = new JTextArea(content);
     text.setEditable(false);
     text.setFocusable(false);

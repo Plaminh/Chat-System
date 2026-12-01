@@ -11,6 +11,7 @@ import com.chat.common.dto.common.SortSpec;
 import com.chat.server.model.Conversation;
 import com.chat.server.model.ConversationOverview;
 import com.chat.server.model.GroupOverview;
+import com.chat.server.model.UserBrief;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -44,6 +45,8 @@ public class ConversationRepository {
       (rs, n) ->
           new ConversationOverview(
               Rows.conversation(rs), Rows.userBrief(rs, "p_"), timestamp(rs, "last_message_at"));
+
+  private static final RowMapper<UserBrief> USER_BRIEF = (rs, n) -> Rows.userBrief(rs, "p_");
 
   private final NamedParameterJdbcTemplate jdbc;
 
@@ -111,6 +114,24 @@ public class ConversationRepository {
                 .addValue("low", Math.min(userA, userB))
                 .addValue("high", Math.max(userA, userB)),
             CONVERSATION)
+        .stream()
+        .findFirst();
+  }
+
+  /** The other participant in a direct conversation, if the caller is an active member. */
+  public Optional<UserBrief> findDirectPeer(long conversationId, long userId) {
+    return jdbc
+        .query(
+            "SELECT "
+                + Rows.userBriefColumns("p", "p_")
+                + " FROM direct_conversations d"
+                + " JOIN conversation_members cm ON cm.conversation_id = d.conversation_id"
+                + " AND cm.user_id = :me AND cm.left_at IS NULL"
+                + " JOIN users p ON p.user_id = CASE WHEN d.user_low_id = :me"
+                + " THEN d.user_high_id ELSE d.user_low_id END"
+                + " WHERE d.conversation_id = :conversation",
+            Map.of("me", userId, "conversation", conversationId),
+            USER_BRIEF)
         .stream()
         .findFirst();
   }

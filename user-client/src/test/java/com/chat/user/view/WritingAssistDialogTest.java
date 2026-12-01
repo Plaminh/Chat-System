@@ -5,28 +5,51 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.chat.common.enums.WritingAssistMode;
 import java.util.ArrayList;
+import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.Test;
 
 class WritingAssistDialogTest {
   @Test
-  void previewsSuggestionAndRevisionWithoutChangingOriginalDraft() {
+  void requestsSuggestionAndRevisionFromTheServerWithoutChangingOriginalDraft() throws Exception {
     ArrayList<String> accepted = new ArrayList<>();
-    WritingAssistDialog dialog = new WritingAssistDialog("Original draft", accepted::add);
+    ArrayList<WritingAssistMode> requestedModes = new ArrayList<>();
+    WritingAssistDialog dialog =
+        new WritingAssistDialog(
+            "Original draft",
+            (mode, draft) -> {
+              requestedModes.add(mode);
+              return CompletableFuture.completedFuture(mode + ": " + draft);
+            },
+            accepted::add);
 
+    dialog.getGenerateButton().doClick();
+    flushUi();
     String suggestion = dialog.getPreview().getText();
     dialog.getModeSelector().setSelectedItem(WritingAssistDialog.Mode.REVISE);
+    dialog.getGenerateButton().doClick();
+    flushUi();
     String revision = dialog.getPreview().getText();
 
     assertFalse(suggestion.equals(revision));
-    assertTrue(dialog.getPreview().getText().contains("Original draft"));
+    assertTrue(revision.contains("Original draft"));
+    assertEquals(
+        java.util.List.of(WritingAssistMode.SUGGEST, WritingAssistMode.REVISE), requestedModes);
     assertTrue(accepted.isEmpty());
   }
 
   @Test
-  void acceptingInsertsPreviewOnlyWhenExplicitlyChosen() {
+  void acceptingInsertsServerSuggestionOnlyWhenExplicitlyChosen() throws Exception {
     ArrayList<String> accepted = new ArrayList<>();
-    WritingAssistDialog dialog = new WritingAssistDialog("Draft to improve", accepted::add);
+    WritingAssistDialog dialog =
+        new WritingAssistDialog(
+            "Draft to improve",
+            (mode, draft) -> CompletableFuture.completedFuture("Suggested: " + draft),
+            accepted::add);
+
+    dialog.getGenerateButton().doClick();
+    flushUi();
 
     dialog.acceptPreview();
 
@@ -38,7 +61,11 @@ class WritingAssistDialogTest {
   @Test
   void discardDoesNotInvokeDraftUpdateHandler() {
     ArrayList<String> accepted = new ArrayList<>();
-    WritingAssistDialog dialog = new WritingAssistDialog("Draft to keep", accepted::add);
+    WritingAssistDialog dialog =
+        new WritingAssistDialog(
+            "Draft to keep",
+            (mode, draft) -> CompletableFuture.completedFuture("Suggested: " + draft),
+            accepted::add);
     javax.swing.JButton discard = findButton(dialog, "Discard");
     discard.doClick();
 
@@ -65,5 +92,9 @@ class WritingAssistDialogTest {
       }
     }
     return null;
+  }
+
+  private void flushUi() throws Exception {
+    javax.swing.SwingUtilities.invokeAndWait(() -> {});
   }
 }

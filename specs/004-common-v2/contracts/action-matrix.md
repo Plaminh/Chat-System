@@ -35,8 +35,8 @@
 
 | Action | Auth | Request | Success | Expected errors | Events/dependencies |
 |---|---|---|---|---|---|
-| LIST_CONVERSATIONS | User | `PageRequest` | `PageResult<ConversationSummary>` | none | membership |
-| OPEN_DIRECT_CONVERSATION | User | `UserTarget` | `ConversationSummary` | BLOCKED_RELATIONSHIP | direct pair transaction |
+| LIST_CONVERSATIONS | User | `PageRequest` | `PageResult<ConversationSummary>` | none | membership; direct summaries include `directPeer` |
+| OPEN_DIRECT_CONVERSATION | User | `UserTarget` | `ConversationSummary` | BLOCKED_RELATIONSHIP | direct pair transaction; response includes `directPeer` |
 | SEND_MESSAGE | User | `SendMessageRequest` | `MessageInfo` | BLOCKED_RELATIONSHIP, INVALID_MEMBERSHIP, ENCRYPTION_REQUIRED, KEY_ROTATION_REQUIRED | DIRECT/GROUP_MESSAGE_RECEIVED; messages |
 | LIST_MESSAGES | User | `MessageHistoryRequest` | `PageResult<MessageInfo>` | INVALID_MEMBERSHIP | visibility boundaries |
 | DELETE_MESSAGE_FOR_ME | User | `MessageTarget` | Empty object `{}` | NOT_FOUND | message_deletions |
@@ -62,7 +62,7 @@
 | ROTATE_GROUP_KEY | User | `GroupKeyRotationRequest` | `GroupKeyEpochInfo` | INVALID_GROUP_ROLE, INVALID_MEMBERSHIP, CONFLICT | GROUP_KEY_ROTATION_REQUIRED/completion policy |
 | GET_GROUP_KEY_ENVELOPE | User | `GroupKeyEnvelopeRequest` | `RecipientKeyEnvelope` | NOT_FOUND, INVALID_MEMBERSHIP | recipient-only authorization |
 | CREATE_SPAM_REPORT | User | `SpamReportCreateRequest` | `SpamReportInfo` | NOT_FOUND, UNAUTHORIZED | prior chat required |
-| REQUEST_WRITING_ASSISTANCE | User | `WritingAssistRequest` | `WritingAssistResponse` | UNSUPPORTED_OPERATION | provider integration deferred |
+| REQUEST_WRITING_ASSISTANCE | User | `WritingAssistRequest` | `WritingAssistResponse` | UNSUPPORTED_OPERATION | server-side OpenAI-compatible provider; key configured only on server |
 
 ## Administration
 

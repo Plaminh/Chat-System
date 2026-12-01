@@ -16,6 +16,7 @@ import com.chat.server.model.User;
 import com.chat.server.repository.ConversationRepository;
 import com.chat.server.repository.UserBlockRepository;
 import com.chat.server.repository.UserRepository;
+import com.chat.server.session.OnlineSessionRegistry;
 import com.chat.server.session.SessionContext;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.OffsetDateTime;
@@ -28,8 +29,8 @@ import org.springframework.stereotype.Component;
  * memberships) when it does not exist yet. Sending messages is handled by the chat actions (U11).
  *
  * <p>Not {@code @Transactional}: {@code createDirect} is one atomic statement. When two requests
- * race to create the same pair, the loser gets a unique violation and reads the winner's row; inside
- * a transaction PostgreSQL would reject that follow-up read.
+ * race to create the same pair, the loser gets a unique violation and reads the winner's row;
+ * inside a transaction PostgreSQL would reject that follow-up read.
  */
 @Component
 public class OpenDirectConversationHandler implements ActionHandler {
@@ -37,16 +38,19 @@ public class OpenDirectConversationHandler implements ActionHandler {
   private final UserRepository users;
   private final UserBlockRepository userBlocks;
   private final ConversationRepository conversations;
+  private final OnlineSessionRegistry sessions;
 
   public OpenDirectConversationHandler(
       ObjectMapper mapper,
       UserRepository users,
       UserBlockRepository userBlocks,
-      ConversationRepository conversations) {
+      ConversationRepository conversations,
+      OnlineSessionRegistry sessions) {
     this.mapper = mapper;
     this.users = users;
     this.userBlocks = userBlocks;
     this.conversations = conversations;
+    this.sessions = sessions;
   }
 
   @Override
@@ -94,6 +98,7 @@ public class OpenDirectConversationHandler implements ActionHandler {
             conversation.conversationId(),
             ConversationType.DIRECT,
             null,
+            SocialSummarySupport.toSummary(target.orElseThrow(), sessions),
             false,
             null,
             conversation.updatedAt() != null ? conversation.updatedAt() : OffsetDateTime.now());

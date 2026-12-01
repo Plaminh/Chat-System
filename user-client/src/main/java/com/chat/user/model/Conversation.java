@@ -6,13 +6,27 @@ import java.util.Objects;
 
 public final class Conversation {
   private final String conversationId;
+  private final long peerUserId;
   private final String username;
   private final String displayName;
   private final List<ChatMessage> messages = new ArrayList<>();
 
   public Conversation(
       String conversationId, String username, String displayName, List<ChatMessage> messages) {
+    this(conversationId, 0, username, displayName, messages);
+  }
+
+  public Conversation(
+      String conversationId,
+      long peerUserId,
+      String username,
+      String displayName,
+      List<ChatMessage> messages) {
     this.conversationId = Objects.requireNonNull(conversationId, "conversationId");
+    if (peerUserId < 0) {
+      throw new IllegalArgumentException("peerUserId must not be negative");
+    }
+    this.peerUserId = peerUserId;
     this.username = Objects.requireNonNull(username, "username");
     this.displayName = Objects.requireNonNull(displayName, "displayName");
     this.messages.addAll(Objects.requireNonNull(messages, "messages"));
@@ -20,6 +34,10 @@ public final class Conversation {
 
   public String conversationId() {
     return conversationId;
+  }
+
+  public long peerUserId() {
+    return peerUserId;
   }
 
   public String username() {
@@ -36,6 +54,11 @@ public final class Conversation {
 
   public void addMessage(ChatMessage message) {
     messages.add(Objects.requireNonNull(message, "message"));
+  }
+
+  public void replaceMessages(List<ChatMessage> replacements) {
+    messages.clear();
+    messages.addAll(Objects.requireNonNull(replacements, "replacements"));
   }
 
   public void replaceMessage(String messageId, ChatMessage replacement) {

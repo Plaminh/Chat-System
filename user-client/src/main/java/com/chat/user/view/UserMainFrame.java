@@ -1,16 +1,25 @@
 package com.chat.user.view;
 
 import com.chat.common.dto.EventEnvelope;
+import com.chat.common.dto.chat.MessageSearchHit;
+import com.chat.common.dto.chat.MessageSearchRequest;
+import com.chat.common.dto.common.PageRequest;
+import com.chat.common.dto.common.PageResult;
 import com.chat.common.dto.event.FriendRequestEvent;
+import com.chat.common.dto.event.MessageEvent;
 import com.chat.common.dto.social.FriendRequestInfo;
 import com.chat.common.dto.social.PresenceUpdate;
 import com.chat.common.dto.user.UserSummary;
+import com.chat.common.dto.writing.WritingAssistRequest;
+import com.chat.common.dto.writing.WritingAssistResponse;
+import com.chat.common.enums.ActionType;
 import com.chat.common.enums.FriendRequestStatus;
 import com.chat.common.enums.MessageType;
 import com.chat.common.enums.PresenceStatus;
+import com.chat.common.enums.WritingAssistMode;
 import com.chat.common.ui.ChatTheme;
 import com.chat.user.component.UserNavigationSidebar;
-import com.chat.user.controller.FriendsController;
+import com.chat.user.model.ChatMessage;
 import com.chat.user.model.Conversation;
 import com.chat.user.model.FriendEntry;
 import com.chat.user.model.GroupConversation;
@@ -25,13 +34,14 @@ import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import javax.swing.BorderFactory;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -68,7 +78,6 @@ public final class UserMainFrame extends JPanel {
   private final Set<String> blockedByMeUsernames = new HashSet<>();
   private final Set<String> friendUsernames = new HashSet<>();
   private final Set<String> outgoingRequestUsernames = new HashSet<>();
-  private final List<UserProfile> knownProfiles = new ArrayList<>();
   private final JLabel headerTitle = new JLabel();
   private final JLabel headerBreadcrumb = new JLabel();
   private final JLabel footerStatusLabel = new JLabel("● Workspace Ready");
@@ -77,7 +86,6 @@ public final class UserMainFrame extends JPanel {
   private FriendRequestsSearchPanel friendRequestsPanel;
   private GroupsPanel groupsPanel;
   private Destination activeDestination;
-  private final FriendsController friendsController = new FriendsController();
   private Runnable signOutHandler = () -> {};
 
   public UserMainFrame(UserSessionState sessionState, Runnable signOutHandler) {
@@ -116,6 +124,9 @@ public final class UserMainFrame extends JPanel {
     installSampleViews();
     if (this.socketClient != null) {
       this.socketClient.setEventListener(this::handleServerEvent);
+      if (chatWorkspace != null) {
+        chatWorkspace.refreshConversations();
+      }
       if (this.socketClient.isConnected() && friendsPanel != null) {
         friendsPanel.refreshFriends();
       }
@@ -209,8 +220,7 @@ public final class UserMainFrame extends JPanel {
     titleBlock.add(headerTitle, BorderLayout.SOUTH);
 
     JLabel sessionDate =
-        new JLabel(
-            "Session Date: " + ChatTheme.DATETIME_FMT.format(LocalDateTime.now()));
+        new JLabel("Session Date: " + ChatTheme.DATETIME_FMT.format(LocalDateTime.now()));
     sessionDate.setFont(ChatTheme.FONT_SMALL);
     sessionDate.setForeground(ChatTheme.TEXT_SECONDARY);
     sessionDate.setBorder(
@@ -240,8 +250,8 @@ public final class UserMainFrame extends JPanel {
     footer.setBorder(
         BorderFactory.createCompoundBorder(
             BorderFactory.createMatteBorder(1, 0, 0, 0, ChatTheme.BORDER),
-            BorderFactory.createEmptyBorder(ChatTheme.SPACE_SM, ChatTheme.SPACE_MD,
-                ChatTheme.SPACE_SM, ChatTheme.SPACE_MD)));
+            BorderFactory.createEmptyBorder(
+                ChatTheme.SPACE_SM, ChatTheme.SPACE_MD, ChatTheme.SPACE_SM, ChatTheme.SPACE_MD)));
     footerStatusLabel.setFont(ChatTheme.FONT_SMALL);
     footerStatusLabel.setForeground(ChatTheme.TEXT_SECONDARY);
     JLabel version = new JLabel("Chat System — User Client UI (Version 1.0)");
@@ -256,19 +266,18 @@ public final class UserMainFrame extends JPanel {
     UserProfile currentUser = sessionState.getProfile();
     blockedByMeUsernames.add("blocked.user");
     List<UserProfile> directory = FriendRequestsSearchPanel.createSampleDirectory();
-    knownProfiles.addAll(directory);
 
     chatWorkspace =
-        new ChatWorkspacePanel(
-            ChatWorkspacePanel.createSampleConversations(), currentUser.username());
-    chatWorkspace.setActionHandlers(
-        this::openHistorySearch, this::openSpamReport, this::openWritingAssist);
+        socketClient == null
+            ? new ChatWorkspacePanel(List.of(), currentUser.username())
+            : new ChatWorkspacePanel(currentUser.username(), socketClient);
+    chatWorkspace.setActionHandlers(this::openHistorySearch, this::openWritingAssist);
 
     friendsPanel =
         new FriendsPanel(
             socketClient,
             this::confirmFriendAction,
-            friend -> openChat(friend.username(), friend.fullName()),
+            friend -> openChat(friend.userId(), friend.username(), friend.fullName()),
             friend -> {
               showDestination(Destination.GROUPS);
               groupsPanel.startGroupCreationWith(friend.profile());
@@ -278,7 +287,7 @@ public final class UserMainFrame extends JPanel {
             socketClient,
             friendUsernames,
             outgoingRequestUsernames,
-            user -> openChat(user.username(), user.fullName()),
+            user -> openChat(user.userId(), user.username(), user.fullName()),
             user -> {
               showDestination(Destination.GROUPS);
               groupsPanel.startGroupCreationWith(groupMemberProfile(user));
@@ -288,8 +297,7 @@ public final class UserMainFrame extends JPanel {
                 friendsPanel.refreshFriends();
               }
             });
-    List<GroupConversation> sampleGroups =
-        GroupsPanel.createSampleGroups(currentUser, directory);
+    List<GroupConversation> sampleGroups = GroupsPanel.createSampleGroups(currentUser, directory);
     groupsPanel =
         new GroupsPanel(
             currentUser,
@@ -318,8 +326,8 @@ public final class UserMainFrame extends JPanel {
         "Not specified");
   }
 
-  private void openChat(String username, String displayName) {
-    chatWorkspace.openConversationFor(username, displayName);
+  private void openChat(long userId, String username, String displayName) {
+    chatWorkspace.openConversationFor(userId, username, displayName);
     showChatWorkspace();
   }
 
@@ -341,7 +349,10 @@ public final class UserMainFrame extends JPanel {
             chatWorkspace.getSelectedConversation(),
             sessionState.getProfile().username(),
             this::navigateToSearchResult,
-            this::confirmHistoryAction);
+            this::confirmHistoryAction,
+            this::searchMessages,
+            chatWorkspace::deleteMessagesForMe,
+            chatWorkspace::clearConversationHistory);
     historyPanel.setBackHandler(this::showChatWorkspace);
     registerView(Destination.CHATS, historyPanel);
     showDestination(Destination.CHATS);
@@ -357,24 +368,119 @@ public final class UserMainFrame extends JPanel {
     showDestination(Destination.CHATS);
   }
 
-  private void openSpamReport(Conversation conversation) {
-    if (!friendsController.isEligibleForSpamReport(conversation)) {
+  private void openWritingAssist(String draft) {
+    if (socketClient == null) {
       JOptionPane.showMessageDialog(
           this,
-          "You can only report an account after an interaction in a sample conversation.",
-          "Report Not Available",
-          JOptionPane.INFORMATION_MESSAGE);
+          "Writing assistance requires a connection to the server.",
+          "Unavailable",
+          JOptionPane.ERROR_MESSAGE);
       return;
     }
-    UserProfile reportedUser = friendsController.resolveProfileForConversation(knownProfiles, conversation);
-    new SpamReportDialog(reportedUser, true)
+    new WritingAssistDialog(draft, this::requestWritingAssistance, chatWorkspace::setDraftText)
         .createDialog(javax.swing.SwingUtilities.getWindowAncestor(this))
         .setVisible(true);
   }
-  private void openWritingAssist(String draft) {
-    new WritingAssistDialog(draft, chatWorkspace::setDraftText)
-        .createDialog(javax.swing.SwingUtilities.getWindowAncestor(this))
-        .setVisible(true);
+
+  private CompletableFuture<PageResult<ChatHistorySearchPanel.SearchResult>> searchMessages(
+      String query,
+      ChatHistorySearchPanel.Scope scope,
+      Conversation currentConversation,
+      int page) {
+    if (socketClient == null) {
+      return CompletableFuture.failedFuture(
+          new IllegalStateException("Socket client is not configured"));
+    }
+    Long conversationId = null;
+    ActionType action = ActionType.SEARCH_ALL_MESSAGES;
+    if (scope == ChatHistorySearchPanel.Scope.CURRENT) {
+      try {
+        conversationId = Long.parseLong(currentConversation.conversationId());
+      } catch (RuntimeException exception) {
+        return CompletableFuture.failedFuture(
+            new IllegalStateException("The selected conversation is not available on the server"));
+      }
+      action = ActionType.SEARCH_CONVERSATION_MESSAGES;
+    }
+    MessageSearchRequest request =
+        new MessageSearchRequest(query, conversationId, null, new PageRequest(page, 50));
+    ActionType searchAction = action;
+    return socketClient
+        .sendAsync(searchAction, request)
+        .thenApply(
+            response -> {
+              if (response == null || !response.success() || response.data() == null) {
+                throw new CompletionException(
+                    new IllegalStateException(
+                        response != null && response.message() != null
+                            ? response.message()
+                            : "The server rejected the search."));
+              }
+              try {
+                PageResult<MessageSearchHit> found =
+                    socketClient.decodePage(response.data(), MessageSearchHit.class);
+                List<ChatHistorySearchPanel.SearchResult> items =
+                    found.items().stream()
+                        .map(
+                            hit -> {
+                              Conversation conversation =
+                                  chatWorkspace.getConversations().stream()
+                                      .filter(
+                                          candidate ->
+                                              candidate
+                                                  .conversationId()
+                                                  .equals(Long.toString(hit.conversationId())))
+                                      .findFirst()
+                                      .orElseThrow(
+                                          () ->
+                                              new IllegalStateException(
+                                                  "Conversation "
+                                                      + hit.conversationId()
+                                                      + " is not available in the chat list"));
+                              ChatMessage message =
+                                  new ChatMessage(
+                                      Long.toString(hit.messageId()),
+                                      hit.sender() == null ? "unknown" : hit.sender().username(),
+                                      hit.matchedText(),
+                                      hit.createdAt().toLocalDateTime(),
+                                      false,
+                                      false);
+                              return new ChatHistorySearchPanel.SearchResult(conversation, message);
+                            })
+                        .toList();
+                return new PageResult<>(
+                    items, found.page(), found.size(), found.totalItems(), found.totalPages());
+              } catch (JsonProcessingException exception) {
+                throw new CompletionException(exception);
+              }
+            });
+  }
+
+  private CompletableFuture<String> requestWritingAssistance(WritingAssistMode mode, String draft) {
+    if (socketClient == null) {
+      return CompletableFuture.failedFuture(
+          new IllegalStateException("Socket client is not configured"));
+    }
+    return socketClient
+        .sendAsync(
+            ActionType.REQUEST_WRITING_ASSISTANCE, new WritingAssistRequest(mode, draft, null))
+        .thenApply(
+            response -> {
+              if (response == null || !response.success() || response.data() == null) {
+                throw new CompletionException(
+                    new IllegalStateException(
+                        response != null && response.message() != null
+                            ? response.message()
+                            : "The server rejected the writing-assistance request."));
+              }
+              try {
+                return socketClient
+                    .decodeData(response.data(), WritingAssistResponse.class)
+                    .suggestedText();
+              } catch (JsonProcessingException exception) {
+                throw new CompletionException(exception);
+              }
+            });
   }
 
   private void handleServerEvent(EventEnvelope event) {
@@ -394,11 +500,19 @@ public final class UserMainFrame extends JPanel {
         FriendRequestEvent requestEvent =
             socketClient.decodeData(event.data(), FriendRequestEvent.class);
         if (requestEvent != null) {
-          SwingUtilities.invokeLater(
-              () -> handleFriendRequestEvent(requestEvent.friendRequest()));
+          SwingUtilities.invokeLater(() -> handleFriendRequestEvent(requestEvent.friendRequest()));
+        }
+      } else if (event.type() == MessageType.DIRECT_MESSAGE_RECEIVED) {
+        MessageEvent messageEvent = socketClient.decodeData(event.data(), MessageEvent.class);
+        if (messageEvent != null && chatWorkspace != null) {
+          SwingUtilities.invokeLater(() -> chatWorkspace.receiveMessage(messageEvent.message()));
         }
       }
-    } catch (JsonProcessingException ignored) {
+    } catch (JsonProcessingException exception) {
+      System.getLogger(UserMainFrame.class.getName())
+          .log(System.Logger.Level.WARNING, "Could not decode a server event", exception);
+      SwingUtilities.invokeLater(
+          () -> footerStatusLabel.setText("● A server event could not be processed."));
     }
   }
 
@@ -407,45 +521,33 @@ public final class UserMainFrame extends JPanel {
       friendRequestsPanel.refreshRequests();
     }
     if (info.status() == FriendRequestStatus.PENDING) {
-      footerStatusLabel.setText(
-          "● New friend request from @" + info.sender().username());
+      footerStatusLabel.setText("● New friend request from @" + info.sender().username());
     } else if (info.status() == FriendRequestStatus.ACCEPTED && friendsPanel != null) {
       friendsPanel.refreshFriends();
     }
   }
 
-  private boolean confirmFriendAction(
-      FriendEntry friend, FriendsPanel.RelationshipAction action) {
+  private boolean confirmFriendAction(FriendEntry friend, FriendsPanel.RelationshipAction action) {
     String prompt =
         action == FriendsPanel.RelationshipAction.BLOCK
             ? "Are you sure you want to block @"
                 + friend.username()
                 + "? This will remove them from your friends list and cancel pending requests."
-            : "Are you sure you want to remove @"
-                + friend.username()
-                + " from your friends list?";
-    return JOptionPane.showConfirmDialog(
-            this, prompt, "Confirm Action", JOptionPane.YES_NO_OPTION)
+            : "Are you sure you want to remove @" + friend.username() + " from your friends list?";
+    return JOptionPane.showConfirmDialog(this, prompt, "Confirm Action", JOptionPane.YES_NO_OPTION)
         == JOptionPane.YES_OPTION;
   }
 
-  private boolean confirmHistoryAction(
-      ChatHistorySearchPanel.ActionConfirmation confirmation) {
+  private boolean confirmHistoryAction(ChatHistorySearchPanel.ActionConfirmation confirmation) {
     String message =
         switch (confirmation.action()) {
           case DELETE_FOR_ME ->
-              "Hide "
-                  + confirmation.messageCount()
-                  + " message(s) from your sample UI?";
-          case UNSEND ->
-              "Mark "
-                  + confirmation.messageCount()
-                  + " message(s) as unsent in the sample UI?";
-          case CLEAR_HISTORY ->
-              "Clear this conversation's sample history for the current session?";
+              "Hide " + confirmation.messageCount() + " message(s) from your account only?";
+          case UNSEND -> "Mark " + confirmation.messageCount() + " message(s) as unsent?";
+          case CLEAR_HISTORY -> "Clear this conversation's history for your account only?";
         };
     return JOptionPane.showConfirmDialog(
-            this, message, "Confirm Sample Action", JOptionPane.YES_NO_OPTION)
+            this, message, "Confirm Chat History Action", JOptionPane.YES_NO_OPTION)
         == JOptionPane.YES_OPTION;
   }
 

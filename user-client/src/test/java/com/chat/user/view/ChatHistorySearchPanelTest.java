@@ -4,10 +4,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.chat.common.dto.common.PageResult;
 import com.chat.user.model.ChatHistoryActions;
 import com.chat.user.model.Conversation;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 class ChatHistorySearchPanelTest {
@@ -76,37 +79,45 @@ class ChatHistorySearchPanelTest {
   }
 
   @Test
-  void unsendIsDisabledForOtherUsersMessagesAndMixedSelectionIsRejected() {
+  void doesNotExposeTheUnrequestedUnsendAction() {
+    List<Conversation> conversations =
+        new ArrayList<>(ChatWorkspacePanel.createSampleConversations());
+    ChatHistorySearchPanel panel =
+        new ChatHistorySearchPanel(
+            conversations, conversations.get(0), "alex.morgan", result -> {}, request -> true);
+
+    assertFalse(buttonExists(panel, "Unsend Message"));
+  }
+
+  @Test
+  void remoteSearchUsesServerResultsInsteadOfFilteringTheLoadedPage() throws Exception {
     List<Conversation> conversations =
         new ArrayList<>(ChatWorkspacePanel.createSampleConversations());
     Conversation conversation = conversations.get(0);
-    conversation.addMessage(
-        new com.chat.user.model.ChatMessage(
-            "own-sample",
-            "alex.morgan",
-            "sample reply",
-            java.time.LocalDateTime.now(),
-            false,
-            false));
+    ChatHistorySearchPanel.SearchResult serverResult =
+        new ChatHistorySearchPanel.SearchResult(conversation, conversation.messages().get(0));
+    AtomicReference<String> requestedQuery = new AtomicReference<>();
     ChatHistorySearchPanel panel =
         new ChatHistorySearchPanel(
-            conversations, conversation, "alex.morgan", result -> {}, request -> true);
-    panel.getSearchField().setText("sample");
+            conversations,
+            conversation,
+            "alex.morgan",
+            result -> {},
+            request -> true,
+            (query, scope, current, page) -> {
+              requestedQuery.set(query);
+              return CompletableFuture.completedFuture(
+                  new PageResult<>(List.of(serverResult), page, 50, 1, 1));
+            },
+            (target, messageIds) -> CompletableFuture.completedFuture(null),
+            target -> CompletableFuture.completedFuture(null));
+    panel.getSearchField().setText("not present in loaded page");
 
-    assertFalse(panel.getUnsendButton().isEnabled());
-    panel.selectResult(
-        panel.getVisibleResults().stream()
-            .filter(result -> result.message().senderUsername().equals("mai.anh"))
-            .findFirst()
-            .orElseThrow());
-    assertFalse(panel.getUnsendButton().isEnabled());
-    panel.selectResult(
-        panel.getVisibleResults().stream()
-            .filter(result -> result.message().senderUsername().equals("alex.morgan"))
-            .findFirst()
-            .orElseThrow());
-    assertFalse(panel.getUnsendButton().isEnabled());
-    assertTrue(panel.getFeedbackLabel().getText().contains("only when every selected message"));
+    clickButton(panel, "Search");
+    javax.swing.SwingUtilities.invokeAndWait(() -> {});
+
+    assertEquals("not present in loaded page", requestedQuery.get());
+    assertEquals(List.of(serverResult), panel.getVisibleResults());
   }
 
   private javax.swing.JButton findButton(java.awt.Container container, String text) {
@@ -130,5 +141,9 @@ class ChatHistorySearchPanelTest {
       throw new AssertionError("Button not found: " + text);
     }
     button.doClick();
+  }
+
+  private boolean buttonExists(java.awt.Container container, String text) {
+    return findButton(container, text) != null;
   }
 }
