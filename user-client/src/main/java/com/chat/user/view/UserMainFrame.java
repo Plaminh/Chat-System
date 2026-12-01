@@ -592,7 +592,9 @@ public final class UserMainFrame extends JPanel {
       } else if (event.type() == MessageType.GROUP_MESSAGE_RECEIVED) {
         MessageEvent messageEvent = socketClient.decodeData(event.data(), MessageEvent.class);
         if (messageEvent != null && activeGroupChat != null) {
-          activeGroupChat.receiveMessage(messageEvent.message());
+          MessageEvent groupMessage = messageEvent;
+          SwingUtilities.invokeLater(
+              () -> activeGroupChat.receiveMessage(groupMessage.message()));
         }
       } else if (event.type() == MessageType.GROUP_MEMBERSHIP_CHANGED) {
         GroupMembershipEvent membership =
