@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-01
 
-**Status**: In Progress
+**Status**: Implemented
 
 **Input**: GitHub Issue #24 `[A8] Danh sách người dùng hoạt động`:
 - Requirement 1.2.8: Chọn khoảng thời gian, hiện danh sách người dùng có hoạt động và các số liệu: số lần mở ứng dụng (`appOpenCount`), số người chat trực tiếp khác nhau (`chattedUserCount`), số nhóm chat khác nhau (`chattedGroupCount`).

@@ -2202,3 +2202,21 @@ Kept: All `common` DTOs/actions, PostgreSQL schema, `ConversationRepository`, `C
 Rejected: Mock fallback in `GroupManagementPanel`, modifying `common`/schema, or altering unrelated U12 tests outside A3 scope.
 
 By hand: Verified `mvn spotless:check` passed with 0 violations on all A3 Java files (`AdminListGroupsHandler.java`, `AdminGetGroupHandler.java`, `AdminGroupHandlersTest.java`, `AdminGroupHandlersIntegrationTest.java`, `GroupManagementPanel.java`, `GroupManagementPanelTest.java`). Executed root `mvn clean verify` on JDK 25.0.4.1: `common` passed (67/67), `admin-client` passed (54 tests, 0 failures, 1 pre-existing skip; `GroupManagementPanelTest` 6/6), `user-client` passed (83/83), and in `server` (217 tests, 0 failures, 65 PostgreSQL-dependent skips), `AdminGroupHandlersTest` passed (6/6) while 5 pre-existing errors occurred exclusively in U12's `GroupActionHandlerTest` and `SendGroupMessageHandlerTest` because ByteBuddy 1.15.11 bundled by Spring Boot 3.4.4 cannot mock `ConversationRepository` on Java 25. Live PostgreSQL integration run and DoD screenshots remain for the developer.
+
+## 2026-12-01 — A8: user activity statistics (Issue #24)
+
+Tool: Antigravity.
+
+Asked for: Push `feature/admin-client-v2-a3`, create branch `feature/admin-client-v2-a8` from A3, and follow the Spec Kit workflow to implement Issue #24 `[A8] Danh sách người dùng hoạt động` across `server` and `admin-client` with thorough tests.
+
+Changed:
+- Specs: added `spec.md`, `plan.md`, `tasks.md`, and `contracts/user-activity-contracts.md` under `specs/006-admin-client-v2/admin-user-activity/`.
+- Server: restricted `UserActivityLogRepository.findStatistics(...)` (`STATISTICS` CTE) with `WHERE u.role = 'user'` so `ADMIN` accounts never appear while retaining locked and soft-deleted `USER` accounts; implemented `AdminGetUserActivityHandler` (`ADMIN_GET_USER_ACTIVITY`) with active-admin checks, explicit `name`/`createdAt` sort allow-list (`InvalidSortFieldException` -> `VALIDATION_FAILED`), and `PageResult<UserActivityStatistic>` mapping.
+- Admin client: replaced mock store usage in `UserActivityPanel` with live `SocketClient` calls (`ADMIN_GET_USER_ACTIVITY`), adding metric selector (`App Opens`, `Chatted Users`, `Chatted Groups`) + comparison operator (`=`, `>`, `<`) with inline non-negative integer validation, 20-row pagination, Vietnam-timezone (`Asia/Ho_Chi_Minh`) timestamps, and English UI; wired `userActivityPanel.setActive(...)` in `AdminMainFrame`.
+- Tests: added `AdminGetUserActivityHandlerTest` (4 unit tests), extended `ModerationActivityRepositoryTest` to verify `ADMIN` exclusion, added `AdminUserActivityHandlerIntegrationTest` (PostgreSQL rollback integration test), and added `UserActivityPanelTest` (5 Swing unit tests).
+
+Kept: All `common` DTOs/actions, PostgreSQL schema, `pom.xml`, and U12 code/tests unchanged; did not run `mvn spotless:apply`.
+
+Rejected: Mock fallback in `UserActivityPanel`, modifying `common`/schema, or altering unrelated U12 tests outside A8 scope.
+
+By hand: Verified `mvn spotless:check` passed with 0 violations on all A8 Java files (`UserActivityLogRepository.java`, `AdminGetUserActivityHandler.java`, `AdminGetUserActivityHandlerTest.java`, `ModerationActivityRepositoryTest.java`, `AdminUserActivityHandlerIntegrationTest.java`, `UserActivityPanel.java`, `UserActivityPanelTest.java`). Executed `mvn -pl common,admin-client,user-client verify` (`common`: 67/67 passed; `admin-client`: 59 tests, 0 failures, 1 pre-existing skip, `UserActivityPanelTest` 5/5; `user-client`: 83/83 passed) and `mvn -pl server -am test -Dtest=!GroupActionHandlerTest,!SendGroupMessageHandlerTest` (`server`: 217 tests, 0 failures, 0 errors, 66 PostgreSQL-dependent skips; `AdminGetUserActivityHandlerTest` 4/4; the two excluded U12 tests still hit the pre-existing ByteBuddy 1.15.11 / Java 25 Mockito limitation noted in A3). Live PostgreSQL end-to-end verification and DoD screenshots remain for the developer.
