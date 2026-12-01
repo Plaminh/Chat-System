@@ -93,6 +93,7 @@ class ModerationActivityRepositoryTest extends RepositoryTestSupport {
         () -> {
           long busy = newUser("aActBusy");
           long quiet = newUser("aActQuiet");
+          long admin = newUser("aActAdmin", UserRole.ADMIN);
           long friend1 = newUser("aActFriendA");
           long friend2 = newUser("aActFriendB");
           long chat1 = conversations.createDirect(busy, friend1);
@@ -107,6 +108,8 @@ class ModerationActivityRepositoryTest extends RepositoryTestSupport {
           activity.recordDirectChat(busy, chat2, friend2);
           activity.recordGroupChat(busy, group);
           activity.recordAppOpen(quiet);
+          activity.recordGroupChat(admin, group);
+          activity.recordDirectChat(admin, chat1, busy);
           users.softDelete(quiet);
 
           LocalDate today = today();
@@ -116,7 +119,9 @@ class ModerationActivityRepositoryTest extends RepositoryTestSupport {
           List<ActivityStatisticRow> rows =
               activity.findStatistics(range, "aAct", null, null, null, byName, FIRST_PAGE).items();
           assertEquals(
-              2, rows.size(), "users with events are listed, including soft-deleted quiet");
+              2,
+              rows.size(),
+              "USER accounts with events are listed including soft-deleted quiet; ADMIN excluded");
           ActivityStatisticRow busyRow = rows.get(0);
           assertEquals(busy, busyRow.user().userId());
           assertEquals(2, busyRow.appOpens());
