@@ -10,6 +10,7 @@ import com.chat.common.enums.ErrorCode;
 import com.chat.common.enums.UserRole;
 import com.chat.common.exception.ProtocolValidationException;
 import com.chat.common.protocol.ProtocolValidator;
+import com.chat.server.exception.InvalidSortFieldException;
 import com.chat.server.handler.ActionHandler;
 import com.chat.server.model.SpamReport;
 import com.chat.server.repository.SpamReportRepository;
@@ -18,10 +19,14 @@ import com.chat.server.session.OnlineSessionRegistry;
 import com.chat.server.session.SessionContext;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
+import java.util.Set;
 import org.springframework.stereotype.Component;
 
 @Component
 public class AdminListSpamReportsHandler implements ActionHandler {
+  private static final List<String> ALLOWED_SORT_FIELDS = List.of("createdAt", "username");
+  private static final Set<String> ALLOWED_SORT_SET = Set.copyOf(ALLOWED_SORT_FIELDS);
+
   private final ObjectMapper mapper;
   private final SpamReportRepository spamReports;
   private final UserRepository users;
@@ -62,6 +67,11 @@ public class AdminListSpamReportsHandler implements ActionHandler {
 
     SpamReportFilter filter =
         ProtocolValidator.decodePayload(mapper, request, SpamReportFilter.class);
+    String sortField = filter.sort().field();
+    if (!ALLOWED_SORT_SET.contains(sortField)) {
+      throw new InvalidSortFieldException(sortField, ALLOWED_SORT_FIELDS);
+    }
+
     PageResult<SpamReport> found =
         spamReports.findForAdmin(
             filter.dateRange(),
@@ -69,14 +79,14 @@ public class AdminListSpamReportsHandler implements ActionHandler {
             filter.status(),
             filter.sort(),
             filter.page());
-    List<SpamReportInfo> items = found.items().stream().map(this::toInfo).toList();
+    List<SpamReportInfo> items =
+        found.items().stream().map(report -> toInfo(report, sessions)).toList();
     PageResult<SpamReportInfo> result =
-        new PageResult<>(
-            items, found.page(), found.size(), found.totalItems(), found.totalPages());
+        new PageResult<>(items, found.page(), found.size(), found.totalItems(), found.totalPages());
     return new ResponseEnvelope(request.requestId(), true, mapper.valueToTree(result), null, null);
   }
 
-  private SpamReportInfo toInfo(SpamReport report) {
+  static SpamReportInfo toInfo(SpamReport report, OnlineSessionRegistry sessions) {
     return new SpamReportInfo(
         report.spamReportId(),
         report.reporter() == null
