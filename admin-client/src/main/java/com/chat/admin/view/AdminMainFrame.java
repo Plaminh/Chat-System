@@ -59,6 +59,7 @@ public final class AdminMainFrame extends JFrame {
   private final JLabel headerBreadcrumbLabel = new JLabel("Console  ›  Oversight  ›  User Directory");
   private GroupManagementPanel groupManagementPanel;
   private SpamReportPanel spamReportPanel;
+  private UserActivityPanel userActivityPanel;
   private Runnable signOutHandler;
 
   public AdminMainFrame() {
@@ -92,6 +93,9 @@ public final class AdminMainFrame extends JFrame {
     }
     if (spamReportPanel != null) {
       spamReportPanel.setActive(CARD_SPAM.equals(cardKey));
+    }
+    if (userActivityPanel != null) {
+      userActivityPanel.setActive(CARD_ACTIVITY.equals(cardKey));
     }
     String title = navTitles.getOrDefault(cardKey, "Administration");
     headerTitleLabel.setText(title);
@@ -424,7 +428,8 @@ public final class AdminMainFrame extends JFrame {
       } else if (CARD_FRIENDS.equals(key)) {
         cardContainer.add(new FriendStatsPanel(), CARD_FRIENDS);
       } else if (CARD_ACTIVITY.equals(key)) {
-        cardContainer.add(new UserActivityPanel(), CARD_ACTIVITY);
+        userActivityPanel = new UserActivityPanel();
+        cardContainer.add(userActivityPanel, CARD_ACTIVITY);
       } else if (CARD_CHARTS.equals(key)) {
         cardContainer.add(buildVisualChartsView(), CARD_CHARTS);
       } else {
