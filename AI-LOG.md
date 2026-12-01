@@ -2116,3 +2116,19 @@ Changed: Updated `AuthHandlerTestSupport.StubUserRepository.findForAdmin` to exc
 Kept: Production code and database behavior unchanged; no test was disabled or weakened.
 
 By hand: `AdminListUsersHandlerTest` passed (6/6). `mvn clean verify` passed for all modules: common 67 tests, admin-client 40 (1 skipped), user-client 78, server 194 (61 skipped). PostgreSQL-dependent tests were skipped because PostgreSQL was unavailable.
+
+## 2026-12-01 — Restore spam-panel account lock after U10
+
+Tool: Claude Code.
+
+Asked for: Restore the "Lock Offending Account" button that the U10 commit (`dba196c`) removed from the admin spam report panel without a recorded reason.
+
+Changed:
+- Admin client: `SpamReportPanel` again has the "Lock Offending Account" button with a confirmation dialog. It now sends the existing `ADMIN_SET_ACCOUNT_STATUS` (`AccountStatusUpdate`, `LOCKED`) action instead of the former mock data store, then reloads the report list. Reports whose reported user is locked show the "Account Locked" badge, and the button is disabled with "Account Already Locked".
+- Tests: added `SpamReportPanelTest.locksReportedUserThroughServerAndShowsLockedBadge`.
+
+Kept: protocol actions, DTOs, server handlers, and database schema unchanged; the U10 report list and refresh behavior unchanged. The former "Sanctioned / Locked Accounts" KPI card was not restored.
+
+Rejected: reintroducing `AdminMockDataStore`, and running `mvn spotless:apply` over pre-existing U10 formatting violations in the same files.
+
+By hand: `SpamReportPanelTest` (2 tests) and the admin-client test suite (41 run, 1 skipped) passed. A file-scoped `spotless:check` still reports pre-existing violations from the U10 commit in `SpamReportPanel.java`/`SpamReportPanelTest.java`.

@@ -3,12 +3,15 @@ package com.chat.admin.view;
 import com.chat.admin.controller.AdminAuthController;
 import com.chat.admin.network.SocketClient;
 import com.chat.common.dto.ResponseEnvelope;
+import com.chat.common.dto.admin.AccountStatusUpdate;
 import com.chat.common.dto.admin.SpamReportFilter;
 import com.chat.common.dto.admin.SpamReportInfo;
 import com.chat.common.dto.common.DateRange;
 import com.chat.common.dto.common.PageRequest;
 import com.chat.common.dto.common.PageResult;
 import com.chat.common.dto.common.SortSpec;
+import com.chat.common.dto.user.UserSummary;
+import com.chat.common.enums.AccountStatus;
 import com.chat.common.enums.ActionType;
 import com.chat.common.enums.SortDirection;
 import com.chat.common.enums.SpamReportStatus;
@@ -24,6 +27,8 @@ import java.awt.Color;
 import java.awt.FlowLayout;
 import java.awt.GridLayout;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicLong;
@@ -32,6 +37,7 @@ import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JLabel;
+import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JTable;
 import javax.swing.JTextField;
@@ -88,6 +94,8 @@ public final class SpamReportPanel extends JPanel {
   private final JLabel pageReportsValueLabel = new JLabel("0 reports");
   private final JLabel selectedIncidentLabel = new JLabel("SELECTED REPORT: None");
   private final JLabel statusLabel = new JLabel(" ");
+  private final JButton lockOffenderButton = ChatTheme.createDangerButton("Lock Offending Account");
+  private final List<SpamReportInfo> displayedReports = new ArrayList<>();
   private final Timer filterTimer = new Timer(300, event -> applyFiltersAndRefresh());
   private final Timer autoRefreshTimer = new Timer(5000, event -> applyFiltersAndRefresh());
 
@@ -138,6 +146,10 @@ public final class SpamReportPanel extends JPanel {
 
   JLabel getStatusLabel() {
     return statusLabel;
+  }
+
+  JButton getLockOffenderButton() {
+    return lockOffenderButton;
   }
 
   private JPanel buildKpiSummaryRow() {
@@ -230,8 +242,14 @@ public final class SpamReportPanel extends JPanel {
     selectedIncidentLabel.setForeground(Color.WHITE);
     statusLabel.setFont(ChatTheme.FONT_SMALL);
     statusLabel.setForeground(Color.WHITE);
+    lockOffenderButton.setEnabled(false);
+    lockOffenderButton.addActionListener(event -> handleLockOffendingAccount());
+    JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 2));
+    actions.setOpaque(false);
+    actions.add(statusLabel);
+    actions.add(lockOffenderButton);
     bar.add(selectedIncidentLabel, BorderLayout.CENTER);
-    bar.add(statusLabel, BorderLayout.EAST);
+    bar.add(actions, BorderLayout.EAST);
     return bar;
   }
 
@@ -362,6 +380,8 @@ public final class SpamReportPanel extends JPanel {
 
   private void displayReports(PageResult<SpamReportInfo> page) {
     tableModel.setRowCount(0);
+    displayedReports.clear();
+    displayedReports.addAll(page.items());
     for (SpamReportInfo report : page.items()) {
       tableModel.addRow(
           new Object[] {
@@ -370,7 +390,9 @@ public final class SpamReportPanel extends JPanel {
             report.reportedUser() == null ? "[deleted]" : "@" + report.reportedUser().username(),
             report.reason(),
             report.createdAt().format(ChatTheme.FULL_DATETIME_FMT),
-            report.status().name().replace('_', ' ')
+            isLocked(report.reportedUser())
+                ? "Account Locked"
+                : report.status().name().replace('_', ' ')
           });
     }
     if (tableModel.getRowCount() > 0) {
@@ -399,10 +421,96 @@ public final class SpamReportPanel extends JPanel {
                 + tableModel.getValueAt(row, 0)
                 + "  •  Reported user: "
                 + tableModel.getValueAt(row, 2));
+    UserSummary offender = selectedReportedUser();
+    if (offender == null) {
+      lockOffenderButton.setEnabled(false);
+      lockOffenderButton.setText("Lock Offending Account");
+      return;
+    }
+    boolean alreadyLocked = isLocked(offender);
+    lockOffenderButton.setEnabled(!alreadyLocked);
+    lockOffenderButton.setText(
+        alreadyLocked
+            ? "Account Already Locked"
+            : "Lock Offending Account (@" + offender.username() + ")");
+  }
+
+  private UserSummary selectedReportedUser() {
+    int row = reportTable.getSelectedRow();
+    if (row < 0 || row >= displayedReports.size()) {
+      return null;
+    }
+    return displayedReports.get(row).reportedUser();
+  }
+
+  private static boolean isLocked(UserSummary user) {
+    return user != null && user.accountStatus() == AccountStatus.LOCKED;
+  }
+
+  private void handleLockOffendingAccount() {
+    UserSummary offender = selectedReportedUser();
+    if (offender == null || isLocked(offender)) {
+      return;
+    }
+    int confirm =
+        JOptionPane.showConfirmDialog(
+            this,
+            "Are you sure you want to lock the reported account @"
+                + offender.username()
+                + " for spam violations?",
+            "Confirm Account Lock",
+            JOptionPane.YES_NO_OPTION,
+            JOptionPane.WARNING_MESSAGE);
+    if (confirm == JOptionPane.YES_OPTION) {
+      lockSelectedReportedUser();
+    }
+  }
+
+  /** Sends ADMIN_SET_ACCOUNT_STATUS (LOCKED) for the reported user of the selected report. */
+  void lockSelectedReportedUser() {
+    UserSummary offender = selectedReportedUser();
+    if (offender == null || isLocked(offender)) {
+      return;
+    }
+    if (requestSender == null) {
+      statusLabel.setText("Admin socket client is not available.");
+      return;
+    }
+    lockOffenderButton.setEnabled(false);
+    statusLabel.setText("Locking @" + offender.username() + "...");
+    try {
+      requestSender
+          .apply(
+              ActionType.ADMIN_SET_ACCOUNT_STATUS,
+              new AccountStatusUpdate(offender.userId(), AccountStatus.LOCKED))
+          .whenComplete(
+              (response, error) ->
+                  SwingUtilities.invokeLater(
+                      () -> {
+                        if (error != null) {
+                          statusLabel.setText("Unable to lock account: " + errorMessage(error));
+                          updateSelectedReportBanner();
+                        } else if (response == null || !response.success()) {
+                          statusLabel.setText(
+                              response == null || response.message() == null
+                                  ? "The server rejected the account lock."
+                                  : response.message());
+                          updateSelectedReportBanner();
+                        } else {
+                          statusLabel.setText(
+                              "Account @" + offender.username() + " has been locked.");
+                          refreshReports();
+                        }
+                      }));
+    } catch (RuntimeException error) {
+      statusLabel.setText("Unable to lock account: " + error.getMessage());
+      updateSelectedReportBanner();
+    }
   }
 
   private void clearReports(String message) {
     tableModel.setRowCount(0);
+    displayedReports.clear();
     totalReportsValueLabel.setText("0 reports");
     pendingReportsValueLabel.setText("0 pending");
     pageReportsValueLabel.setText("0 reports");
