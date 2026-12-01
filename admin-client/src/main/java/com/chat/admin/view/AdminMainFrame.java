@@ -57,6 +57,7 @@ public final class AdminMainFrame extends JFrame {
 
   private final JLabel headerTitleLabel = new JLabel("User Directory & Management");
   private final JLabel headerBreadcrumbLabel = new JLabel("Console  ›  Oversight  ›  User Directory");
+  private GroupManagementPanel groupManagementPanel;
   private SpamReportPanel spamReportPanel;
   private Runnable signOutHandler;
 
@@ -86,6 +87,9 @@ public final class AdminMainFrame extends JFrame {
   /** Switches the active central view to the specified card key and updates sidebar state. */
   public void showCard(String cardKey) {
     cardLayout.show(cardContainer, cardKey);
+    if (groupManagementPanel != null) {
+      groupManagementPanel.setActive(CARD_GROUPS.equals(cardKey));
+    }
     if (spamReportPanel != null) {
       spamReportPanel.setActive(CARD_SPAM.equals(cardKey));
     }
@@ -410,7 +414,8 @@ public final class AdminMainFrame extends JFrame {
       if (CARD_USERS.equals(key)) {
         cardContainer.add(new UserManagementPanel(), CARD_USERS);
       } else if (CARD_GROUPS.equals(key)) {
-        cardContainer.add(new GroupManagementPanel(), CARD_GROUPS);
+        groupManagementPanel = new GroupManagementPanel();
+        cardContainer.add(groupManagementPanel, CARD_GROUPS);
       } else if (CARD_SPAM.equals(key)) {
         spamReportPanel = new SpamReportPanel();
         cardContainer.add(spamReportPanel, CARD_SPAM);
