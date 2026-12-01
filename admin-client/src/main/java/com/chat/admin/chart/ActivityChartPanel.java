@@ -139,9 +139,9 @@ public final class ActivityChartPanel extends JPanel {
     yearLbl.setFont(ChatTheme.FONT_BODY_BOLD);
     yearLbl.setForeground(ChatTheme.TEXT_SECONDARY);
 
-    JButton refreshBtn = ChatTheme.createSecondaryButton("Làm mới");
+    JButton refreshBtn = ChatTheme.createSecondaryButton("Refresh");
     refreshBtn.setFont(ChatTheme.FONT_SMALL);
-    refreshBtn.setToolTipText("Cập nhật lại dữ liệu hoạt động từ máy chủ");
+    refreshBtn.setToolTipText("Reload activity data from the server");
     refreshBtn.addActionListener(e -> refreshChart());
 
     controls.add(yearLbl);

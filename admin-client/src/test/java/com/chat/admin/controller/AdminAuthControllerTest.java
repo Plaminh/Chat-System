@@ -45,11 +45,11 @@ class AdminAuthControllerTest {
   void rejectsEmptyUsernameOrPasswordImmediately() {
     AdminAuthController.AuthResult res1 = controller.authenticateAsync("", "pass").join();
     assertFalse(res1.success());
-    assertTrue(res1.errorMessage().contains("tên đăng nhập"));
+    assertTrue(res1.errorMessage().contains("username"));
 
     AdminAuthController.AuthResult res2 = controller.authenticateAsync("admin", "").join();
     assertFalse(res2.success());
-    assertTrue(res2.errorMessage().contains("mật khẩu"));
+    assertTrue(res2.errorMessage().contains("password"));
   }
 
   @Test

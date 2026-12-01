@@ -150,7 +150,7 @@ public final class AdminUIComponents {
     btn.setFont(new Font("Segoe UI Emoji", Font.PLAIN, 12));
     btn.setPreferredSize(new Dimension(34, 28));
     btn.setMargin(new Insets(1, 1, 1, 1));
-    btn.setToolTipText("Mở lịch chọn ngày");
+    btn.setToolTipText("Open calendar picker");
     btn.addActionListener(
         e -> {
           LocalDate initial = null;
@@ -447,11 +447,14 @@ public final class AdminUIComponents {
         setBorder(BorderFactory.createEmptyBorder(4, 10, 4, 10));
 
         String lower = text.toLowerCase();
-        if (lower.contains("active") || lower.contains("online") || lower.contains("success")) {
+        if (lower.contains("active")
+            || lower.contains("online")
+            || lower.contains("success")
+            || lower.contains("resolved")) {
           pillBg = SUCCESS_BG;
           setForeground(SUCCESS_TEXT);
           setText("● " + text);
-        } else if (lower.contains("lock") || lower.contains("ban")) {
+        } else if (lower.contains("lock") || lower.contains("ban") || lower.contains("deleted")) {
           pillBg = DANGER_BG;
           setForeground(DANGER_TEXT);
           setText("● " + text);
@@ -459,6 +462,10 @@ public final class AdminUIComponents {
           pillBg = PRIMARY_SOFT_BG;
           setForeground(PRIMARY);
           setText("★ " + text);
+        } else if (lower.contains("reviewing")) {
+          pillBg = PRIMARY_SOFT_BG;
+          setForeground(PRIMARY);
+          setText("● " + text);
         } else if (lower.contains("pending")) {
           pillBg = WARNING_BG;
           setForeground(WARNING_TEXT);

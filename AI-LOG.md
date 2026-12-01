@@ -2132,3 +2132,22 @@ Kept: protocol actions, DTOs, server handlers, and database schema unchanged; th
 Rejected: reintroducing `AdminMockDataStore`, and running `mvn spotless:apply` over pre-existing U10 formatting violations in the same files.
 
 By hand: `SpamReportPanelTest` (2 tests) and the admin-client test suite (41 run, 1 skipped) passed. A file-scoped `spotless:check` still reports pre-existing violations from the U10 commit in `SpamReportPanel.java`/`SpamReportPanelTest.java`.
+
+## 2026-12-01 — A4: spam reports moderation (Issue #13)
+
+Tool: Antigravity.
+
+Asked for: Create branch `feature/admin-client-v2-a4` from `feature/user-client-v2`, follow the Spec Kit workflow, complete Issue #13 `[A4] Danh sách báo cáo spam` across `server` and `admin-client` with thorough tests, and organize the work into 5–6 logical commits.
+
+Changed:
+- Specs: added `spec.md`, `plan.md`, `tasks.md`, and `contracts/spam-reports-contracts.md` under `specs/006-admin-client-v2/admin-spam-reports/`.
+- Server: implemented `AdminUpdateSpamReportHandler` (`ADMIN_UPDATE_SPAM_REPORT`) with admin/active-account checks, blank-to-null `resolutionNote` normalization to satisfy `chk_spam_reports_resolution_note`, `NOT_FOUND` handling, and shared `SpamReport -> SpamReportInfo` mapping; enforced the explicit `createdAt`/`username` sort allow-list in `AdminListSpamReportsHandler` via `InvalidSortFieldException` (translated to `VALIDATION_FAILED` by `ActionDispatcher`).
+- Admin client: enhanced `AdminUIComponents.createStatusBadgeRenderer()` for `REVIEWING`, `RESOLVED`, `DISMISSED`, and `DELETED`; upgraded `SpamReportPanel` with review-status filtering, reported user `ACCOUNT STATUS` column, Vietnam timezone (`Asia/Ho_Chi_Minh`) timestamp rendering, 20-row pagination, selection preservation across refreshes, Review/Details dialog (`ADMIN_UPDATE_SPAM_REPORT`), and Lock Reported Account workflow (`ADMIN_SET_ACCOUNT_STATUS` with optional explicit checkbox to also mark the report `RESOLVED`).
+- Admin UI i18n cleanup: standardized all remaining Vietnamese buttons, calendar labels/presets, tooltips, and login/auth messages in `admin-client` (`DateRangePickerBar`, `MiniCalendarPopup`, `ActivityChartPanel`, `RegistrationChartPanel`, `NewRegistrationPanel`, `AdminUIComponents`, `AdminLoginDialog`, `AdminAuthController`, and `AdminAuthControllerTest`) to English.
+- Tests: added `AdminUpdateSpamReportHandlerTest` (6 unit tests), extended `SpamReportActionHandlerTest` (+2 tests), extended `SpamReportHandlersIntegrationTest` (+2 PostgreSQL integration tests covering Vietnam-timezone date boundaries, filtering/sorting, invalid sort `VALIDATION_FAILED`, review updates, and locking online accounts), and expanded `SpamReportPanelTest` to 9 Swing unit tests.
+
+Kept: All `common` DTOs/actions, PostgreSQL schema, `SpamReportRepository`, `AdminSetAccountStatusHandler`, and four-module Maven layout unchanged; did not run `mvn spotless:apply`.
+
+Rejected: Mock data fallback in `SpamReportPanel`, implicit account locking inside `ADMIN_UPDATE_SPAM_REPORT`, or modifying `common`/schema contracts.
+
+By hand: Verified `mvn spotless:check` cleanly on all added and modified A4 Java files (`AdminUpdateSpamReportHandler.java`, `AdminListSpamReportsHandler.java`, `AdminUpdateSpamReportHandlerTest.java`, `SpamReportActionHandlerTest.java`, `SpamReportHandlersIntegrationTest.java`, `SpamReportPanel.java`, `SpamReportPanelTest.java`) and ran root `mvn clean verify` with JDK 25 (`common`: 67/67 passed; `admin-client`: 48 tests, 0 failures, 1 pre-existing skip; `user-client`: 78/78 passed; `server`: 204 tests, 0 failures, 63 skipped because PostgreSQL/Docker was not running in the test environment). Live PostgreSQL end-to-end testing (including locking an online user session and capturing DoD screenshots) remains for the developer before merging.

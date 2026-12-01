@@ -6,6 +6,7 @@ import com.chat.common.dto.ResponseEnvelope;
 import com.chat.common.dto.admin.AccountStatusUpdate;
 import com.chat.common.dto.admin.SpamReportFilter;
 import com.chat.common.dto.admin.SpamReportInfo;
+import com.chat.common.dto.admin.SpamReportUpdate;
 import com.chat.common.dto.common.DateRange;
 import com.chat.common.dto.common.PageRequest;
 import com.chat.common.dto.common.PageResult;
@@ -24,22 +25,36 @@ import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import java.awt.BorderLayout;
 import java.awt.Color;
+import java.awt.Dimension;
 import java.awt.FlowLayout;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
 import java.awt.GridLayout;
+import java.awt.Insets;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiFunction;
 import javax.swing.BorderFactory;
+import javax.swing.BoxLayout;
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
+import javax.swing.JScrollPane;
 import javax.swing.JTable;
+import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingUtilities;
@@ -48,17 +63,29 @@ import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.table.DefaultTableModel;
 
-/** Displays spam reports read from the server through the admin socket connection. */
+/**
+ * Spam Reports Moderation Panel (Issue #13 [A4] / Requirement 1.2.4).
+ *
+ * <p>Displays live spam reports from PostgreSQL through {@link SocketClient}, supporting date-range
+ * filtering (Vietnam timezone), reported username filtering, review status filtering, sorting by
+ * creation timestamp or reported username, report review updates, and locking the reported user's
+ * account directly.
+ */
 public final class SpamReportPanel extends JPanel {
   private static final String[] COLUMNS = {
     "REPORT ID",
     "REPORTING USER",
     "REPORTED USER",
+    "ACCOUNT STATUS",
     "REASON",
     "REPORT TIMESTAMP",
-    "STATUS"
+    "REVIEW STATUS"
   };
-  private static final int PAGE_SIZE = 100;
+
+  /** Report timestamps are displayed in Vietnam time, matching server-side date filters. */
+  static final ZoneId DISPLAY_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+
+  static final int PAGE_SIZE = 20;
 
   private final BiFunction<ActionType, Object, CompletableFuture<ResponseEnvelope>> requestSender;
   private final ObjectMapper mapper =
@@ -68,11 +95,21 @@ public final class SpamReportPanel extends JPanel {
           .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
           .build();
   private final AtomicLong requestSequence = new AtomicLong();
+  private final List<SpamReportInfo> displayedReports = new ArrayList<>();
+
+  private int currentPage;
+  private int totalPages;
+  private boolean dialogOpen;
+  private boolean actionInFlight;
+
   private final JTextField usernameFilterField =
-      ChatTheme.createSearchField("Filter by reported username...", 20);
+      ChatTheme.createSearchField("Filter by reported username...", 18);
   private final DateRangePickerBar dateRangePickerBar =
       new DateRangePickerBar(
-          LocalDate.of(2025, 1, 1), LocalDate.now(), (start, end) -> applyFiltersAndRefresh());
+          LocalDate.of(2025, 1, 1), LocalDate.now(), (start, end) -> reloadFromFirstPage());
+  private final JComboBox<String> statusFilterCombo =
+      ChatTheme.createComboBox(
+          new String[] {"All Statuses", "Pending", "Reviewing", "Resolved", "Dismissed"});
   private final JComboBox<String> sortCombo =
       ChatTheme.createComboBox(
           new String[] {
@@ -94,10 +131,20 @@ public final class SpamReportPanel extends JPanel {
   private final JLabel pageReportsValueLabel = new JLabel("0 reports");
   private final JLabel selectedIncidentLabel = new JLabel("SELECTED REPORT: None");
   private final JLabel statusLabel = new JLabel(" ");
-  private final JButton lockOffenderButton = ChatTheme.createDangerButton("Lock Offending Account");
-  private final List<SpamReportInfo> displayedReports = new ArrayList<>();
-  private final Timer filterTimer = new Timer(300, event -> applyFiltersAndRefresh());
-  private final Timer autoRefreshTimer = new Timer(5000, event -> applyFiltersAndRefresh());
+  private final JLabel pageLabel = new JLabel("Page 0 / 0");
+  private final JButton prevPageButton = ChatTheme.createSecondaryButton("< Prev");
+  private final JButton nextPageButton = ChatTheme.createSecondaryButton("Next >");
+  private final JButton reviewReportButton = ChatTheme.createPrimaryButton("Review / Details");
+  private final JButton lockAccountButton = ChatTheme.createDangerButton("Lock Reported Account");
+  private final Timer filterTimer = new Timer(300, event -> reloadFromFirstPage());
+  private final Timer autoRefreshTimer =
+      new Timer(
+          5000,
+          event -> {
+            if (!dialogOpen && !actionInFlight) {
+              applyFiltersAndRefresh();
+            }
+          });
 
   public SpamReportPanel() {
     this(AdminAuthController.getSharedSocketClient());
@@ -110,6 +157,8 @@ public final class SpamReportPanel extends JPanel {
   SpamReportPanel(
       BiFunction<ActionType, Object, CompletableFuture<ResponseEnvelope>> requestSender) {
     this.requestSender = requestSender;
+    filterTimer.setRepeats(false);
+
     setLayout(new BorderLayout(0, 14));
     setBackground(ChatTheme.CANVAS_BG);
 
@@ -123,6 +172,8 @@ public final class SpamReportPanel extends JPanel {
     add(buildBottomBar(), BorderLayout.SOUTH);
 
     wireEvents();
+    updatePaginationControls();
+    updateSelectionControls();
   }
 
   public void refreshReports() {
@@ -148,8 +199,44 @@ public final class SpamReportPanel extends JPanel {
     return statusLabel;
   }
 
-  JButton getLockOffenderButton() {
-    return lockOffenderButton;
+  JLabel getPageLabel() {
+    return pageLabel;
+  }
+
+  JLabel getSelectedIncidentLabel() {
+    return selectedIncidentLabel;
+  }
+
+  JButton getPrevPageButton() {
+    return prevPageButton;
+  }
+
+  JButton getNextPageButton() {
+    return nextPageButton;
+  }
+
+  JButton getReviewReportButton() {
+    return reviewReportButton;
+  }
+
+  JButton getLockAccountButton() {
+    return lockAccountButton;
+  }
+
+  JComboBox<String> getStatusFilterCombo() {
+    return statusFilterCombo;
+  }
+
+  JComboBox<String> getSortCombo() {
+    return sortCombo;
+  }
+
+  JTextField getUsernameFilterField() {
+    return usernameFilterField;
+  }
+
+  DateRangePickerBar getDateRangePickerBar() {
+    return dateRangePickerBar;
   }
 
   private JPanel buildKpiSummaryRow() {
@@ -169,10 +256,7 @@ public final class SpamReportPanel extends JPanel {
             new Color(0xF59E0B)));
     row.add(
         AdminUIComponents.createKpiCard(
-            "Current Page",
-            pageReportsValueLabel,
-            "Reports displayed below",
-            ChatTheme.DANGER));
+            "Current Page", pageReportsValueLabel, "Reports displayed below", ChatTheme.DANGER));
     return row;
   }
 
@@ -191,6 +275,7 @@ public final class SpamReportPanel extends JPanel {
     userLabel.setForeground(ChatTheme.TEXT_SECONDARY);
     leftFilters.add(userLabel);
     leftFilters.add(usernameFilterField);
+    leftFilters.add(statusFilterCombo);
 
     JPanel rightControls = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 2));
     rightControls.setOpaque(false);
@@ -200,10 +285,10 @@ public final class SpamReportPanel extends JPanel {
     resetButton.addActionListener(
         event -> {
           usernameFilterField.setText("");
+          statusFilterCombo.setSelectedIndex(0);
           dateRangePickerBar.setDateRange(LocalDate.of(2025, 1, 1), LocalDate.now(), false);
           sortCombo.setSelectedIndex(0);
-          filterTimer.stop();
-          applyFiltersAndRefresh();
+          reloadFromFirstPage();
         });
     rightControls.add(sortCombo);
     rightControls.add(resetButton);
@@ -221,35 +306,64 @@ public final class SpamReportPanel extends JPanel {
     card.setBackground(ChatTheme.SURFACE_WHITE);
     AdminUIComponents.styleTable(reportTable);
     reportTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-    int[] widths = {90, 125, 125, 310, 150, 135};
+    int[] widths = {80, 120, 120, 115, 285, 145, 115};
     for (int column = 0; column < widths.length; column++) {
       reportTable.getColumnModel().getColumn(column).setPreferredWidth(widths[column]);
     }
     reportTable
         .getColumnModel()
-        .getColumn(5)
+        .getColumn(3)
         .setCellRenderer(AdminUIComponents.createStatusBadgeRenderer());
-    reportTable.setAutoResizeMode(JTable.AUTO_RESIZE_ALL_COLUMNS);
+    reportTable
+        .getColumnModel()
+        .getColumn(6)
+        .setCellRenderer(AdminUIComponents.createStatusBadgeRenderer());
+
     card.add(AdminUIComponents.wrapTableInScrollPane(reportTable), BorderLayout.CENTER);
+    reportTable.setAutoResizeMode(JTable.AUTO_RESIZE_ALL_COLUMNS);
+    card.add(buildPaginationFooter(), BorderLayout.SOUTH);
     return card;
+  }
+
+  private JPanel buildPaginationFooter() {
+    JPanel footer = new JPanel(new BorderLayout(12, 0));
+    footer.setBackground(ChatTheme.SURFACE_WHITE);
+    footer.setBorder(
+        BorderFactory.createCompoundBorder(
+            BorderFactory.createMatteBorder(0, 1, 1, 1, ChatTheme.BORDER),
+            BorderFactory.createEmptyBorder(8, 14, 8, 14)));
+
+    statusLabel.setFont(ChatTheme.FONT_SMALL);
+    statusLabel.setForeground(ChatTheme.TEXT_SECONDARY);
+
+    JPanel pageControls = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+    pageControls.setOpaque(false);
+    pageLabel.setFont(ChatTheme.FONT_BODY_BOLD);
+    pageLabel.setForeground(ChatTheme.TEXT_SECONDARY);
+    pageControls.add(prevPageButton);
+    pageControls.add(pageLabel);
+    pageControls.add(nextPageButton);
+
+    footer.add(statusLabel, BorderLayout.CENTER);
+    footer.add(pageControls, BorderLayout.EAST);
+    return footer;
   }
 
   private JPanel buildBottomBar() {
     JPanel bar = new JPanel(new BorderLayout(12, 6));
     bar.setBackground(ChatTheme.SIDEBAR_BG);
     bar.setBorder(BorderFactory.createEmptyBorder(10, 16, 10, 16));
+
     selectedIncidentLabel.setFont(ChatTheme.FONT_BODY_BOLD);
     selectedIncidentLabel.setForeground(Color.WHITE);
-    statusLabel.setFont(ChatTheme.FONT_SMALL);
-    statusLabel.setForeground(Color.WHITE);
-    lockOffenderButton.setEnabled(false);
-    lockOffenderButton.addActionListener(event -> handleLockOffendingAccount());
-    JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 2));
-    actions.setOpaque(false);
-    actions.add(statusLabel);
-    actions.add(lockOffenderButton);
+
+    JPanel actionButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+    actionButtons.setOpaque(false);
+    actionButtons.add(reviewReportButton);
+    actionButtons.add(lockAccountButton);
+
     bar.add(selectedIncidentLabel, BorderLayout.CENTER);
-    bar.add(actions, BorderLayout.EAST);
+    bar.add(actionButtons, BorderLayout.EAST);
     return bar;
   }
 
@@ -258,33 +372,68 @@ public final class SpamReportPanel extends JPanel {
         new DocumentListener() {
           @Override
           public void insertUpdate(DocumentEvent event) {
-            scheduleRefresh();
+            scheduleFilterReload();
           }
 
           @Override
           public void removeUpdate(DocumentEvent event) {
-            scheduleRefresh();
+            scheduleFilterReload();
           }
 
           @Override
           public void changedUpdate(DocumentEvent event) {
-            scheduleRefresh();
+            scheduleFilterReload();
           }
         };
     usernameFilterField.getDocument().addDocumentListener(documentListener);
-    sortCombo.addActionListener(event -> applyFiltersAndRefresh());
+    statusFilterCombo.addActionListener(event -> reloadFromFirstPage());
+    sortCombo.addActionListener(event -> reloadFromFirstPage());
+
+    prevPageButton.addActionListener(
+        event -> {
+          if (currentPage > 0) {
+            currentPage--;
+            applyFiltersAndRefresh();
+          }
+        });
+    nextPageButton.addActionListener(
+        event -> {
+          if (currentPage + 1 < totalPages) {
+            currentPage++;
+            applyFiltersAndRefresh();
+          }
+        });
+
     reportTable
         .getSelectionModel()
         .addListSelectionListener(
             event -> {
               if (!event.getValueIsAdjusting()) {
-                updateSelectedReportBanner();
+                updateSelectionControls();
               }
             });
+    reportTable.addMouseListener(
+        new MouseAdapter() {
+          @Override
+          public void mouseClicked(MouseEvent event) {
+            if (event.getClickCount() == 2 && reportTable.getSelectedRow() >= 0) {
+              openReviewDialog();
+            }
+          }
+        });
+
+    reviewReportButton.addActionListener(event -> openReviewDialog());
+    lockAccountButton.addActionListener(event -> confirmAndLockReportedAccount());
   }
 
-  private void scheduleRefresh() {
+  private void scheduleFilterReload() {
     filterTimer.restart();
+  }
+
+  private void reloadFromFirstPage() {
+    filterTimer.stop();
+    currentPage = 0;
+    applyFiltersAndRefresh();
   }
 
   private void applyFiltersAndRefresh() {
@@ -302,19 +451,23 @@ public final class SpamReportPanel extends JPanel {
     DateRange dateRange =
         fromDate == null || toDate == null ? null : new DateRange(fromDate, toDate);
     String username = usernameFilterField.getText().trim();
+    String normalizedUsername = username.isBlank() ? null : username;
+    SpamReportStatus selectedStatus = selectedStatusFilter();
     SortSpec sort = selectedSort();
+
     SpamReportFilter filter =
         new SpamReportFilter(
-            dateRange, username.isBlank() ? null : username, null, sort, new PageRequest(0, PAGE_SIZE));
+            dateRange,
+            normalizedUsername,
+            selectedStatus,
+            sort,
+            new PageRequest(currentPage, PAGE_SIZE));
     SpamReportFilter pendingFilter =
         new SpamReportFilter(
-            dateRange,
-            username.isBlank() ? null : username,
-            SpamReportStatus.PENDING,
-            sort,
-            new PageRequest(0, 1));
+            dateRange, normalizedUsername, SpamReportStatus.PENDING, sort, new PageRequest(0, 1));
+
     long sequence = requestSequence.incrementAndGet();
-    statusLabel.setText("Loading reports...");
+    setStatusMessage("Loading reports...", false);
     try {
       CompletableFuture<ResponseEnvelope> reports =
           requestSender.apply(ActionType.ADMIN_LIST_SPAM_REPORTS, filter);
@@ -353,17 +506,279 @@ public final class SpamReportPanel extends JPanel {
                 : failure.message());
         return;
       }
-      PageResult<SpamReportInfo> reportPage =
-          decodePage(reportResponse, SpamReportInfo.class);
-      PageResult<SpamReportInfo> pendingPage =
-          decodePage(pendingResponse, SpamReportInfo.class);
+      PageResult<SpamReportInfo> reportPage = decodePage(reportResponse, SpamReportInfo.class);
+      PageResult<SpamReportInfo> pendingPage = decodePage(pendingResponse, SpamReportInfo.class);
+      currentPage = reportPage.page();
+      totalPages = reportPage.totalPages();
       displayReports(reportPage);
       totalReportsValueLabel.setText(reportPage.totalItems() + " reports");
       pendingReportsValueLabel.setText(pendingPage.totalItems() + " pending");
       pageReportsValueLabel.setText(reportPage.items().size() + " reports");
-      statusLabel.setText("Showing " + reportPage.items().size() + " of " + reportPage.totalItems());
+      updatePaginationControls();
+      setStatusMessage(
+          "Showing " + reportPage.items().size() + " of " + reportPage.totalItems() + " reports",
+          false);
     } catch (RuntimeException | JsonProcessingException exception) {
       clearReports("Unable to read server report data: " + exception.getMessage());
+    }
+  }
+
+  private void openReviewDialog() {
+    Optional<SpamReportInfo> selectedOpt = getSelectedReport();
+    if (selectedOpt.isEmpty() || actionInFlight) {
+      return;
+    }
+    SpamReportInfo report = selectedOpt.get();
+    JPanel content = new JPanel(new GridBagLayout());
+    GridBagConstraints gbc = new GridBagConstraints();
+    gbc.insets = new Insets(4, 4, 4, 8);
+    gbc.anchor = GridBagConstraints.WEST;
+    gbc.fill = GridBagConstraints.HORIZONTAL;
+
+    int row = 0;
+    addDetailRow(content, gbc, row++, "Report ID:", "#" + report.spamReportId());
+    addDetailRow(content, gbc, row++, "Reporter:", formatUserLabel(report.reporter()));
+    addDetailRow(
+        content,
+        gbc,
+        row++,
+        "Reported User:",
+        formatUserLabel(report.reportedUser())
+            + " ("
+            + formatAccountStatus(report.reportedUser())
+            + ")");
+    addDetailRow(
+        content,
+        gbc,
+        row++,
+        "Message Ref:",
+        report.messageId() == null ? "None" : "#" + report.messageId());
+    addDetailRow(content, gbc, row++, "Reported At:", formatTimestamp(report.createdAt()));
+    addDetailRow(
+        content,
+        gbc,
+        row++,
+        "Last Reviewer:",
+        report.reviewedBy() == null ? "Not reviewed yet" : formatUserLabel(report.reviewedBy()));
+    addDetailRow(
+        content,
+        gbc,
+        row++,
+        "Resolved At:",
+        report.resolvedAt() == null ? "—" : formatTimestamp(report.resolvedAt()));
+
+    JTextArea reasonArea = new JTextArea(report.reason(), 3, 32);
+    reasonArea.setEditable(false);
+    reasonArea.setLineWrap(true);
+    reasonArea.setWrapStyleWord(true);
+    reasonArea.setFont(ChatTheme.FONT_BODY);
+    reasonArea.setBackground(ChatTheme.CANVAS_BG);
+    JScrollPane reasonScroll = new JScrollPane(reasonArea);
+    reasonScroll.setPreferredSize(new Dimension(340, 68));
+    addComponentRow(content, gbc, row++, "Reason:", reasonScroll);
+
+    JComboBox<SpamReportStatus> statusCombo = new JComboBox<>(SpamReportStatus.values());
+    statusCombo.setFont(ChatTheme.FONT_BODY);
+    statusCombo.setSelectedItem(report.status());
+    addComponentRow(content, gbc, row++, "Review Status:", statusCombo);
+
+    JTextArea noteArea =
+        new JTextArea(report.resolutionNote() == null ? "" : report.resolutionNote(), 3, 32);
+    noteArea.setLineWrap(true);
+    noteArea.setWrapStyleWord(true);
+    noteArea.setFont(ChatTheme.FONT_BODY);
+    JScrollPane noteScroll = new JScrollPane(noteArea);
+    noteScroll.setPreferredSize(new Dimension(340, 72));
+    addComponentRow(content, gbc, row, "Resolution Note:", noteScroll);
+
+    dialogOpen = true;
+    int choice;
+    try {
+      choice =
+          JOptionPane.showConfirmDialog(
+              this,
+              content,
+              "Review Spam Report #" + report.spamReportId(),
+              JOptionPane.OK_CANCEL_OPTION,
+              JOptionPane.PLAIN_MESSAGE);
+    } finally {
+      dialogOpen = false;
+    }
+
+    if (choice == JOptionPane.OK_OPTION) {
+      SpamReportStatus chosenStatus = (SpamReportStatus) statusCombo.getSelectedItem();
+      if (chosenStatus != null) {
+        submitReviewUpdate(report.spamReportId(), chosenStatus, noteArea.getText());
+      }
+    }
+  }
+
+  private void confirmAndLockReportedAccount() {
+    Optional<SpamReportInfo> selectedOpt = getSelectedReport();
+    if (selectedOpt.isEmpty() || actionInFlight) {
+      return;
+    }
+    SpamReportInfo report = selectedOpt.get();
+    UserSummary reported = report.reportedUser();
+    if (reported == null || reported.accountStatus() != AccountStatus.ACTIVE) {
+      return;
+    }
+
+    JPanel panel = new JPanel();
+    panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
+    JLabel prompt =
+        new JLabel(
+            "<html>Lock account <b>@"
+                + reported.username()
+                + "</b> ("
+                + reported.fullName()
+                + ")?<br/>"
+                + "The user will be disconnected immediately if online and blocked from signing"
+                + " in.</html>");
+    prompt.setFont(ChatTheme.FONT_BODY);
+    panel.add(prompt);
+
+    JCheckBox resolveCheck =
+        new JCheckBox("Also mark spam report #" + report.spamReportId() + " as RESOLVED");
+    resolveCheck.setSelected(false);
+    resolveCheck.setFont(ChatTheme.FONT_SMALL);
+    resolveCheck.setBorder(BorderFactory.createEmptyBorder(10, 0, 0, 0));
+    panel.add(resolveCheck);
+
+    dialogOpen = true;
+    int choice;
+    try {
+      choice =
+          JOptionPane.showConfirmDialog(
+              this,
+              panel,
+              "Confirm Lock Account",
+              JOptionPane.YES_NO_OPTION,
+              JOptionPane.WARNING_MESSAGE);
+    } finally {
+      dialogOpen = false;
+    }
+
+    if (choice == JOptionPane.YES_OPTION) {
+      submitLockAccount(report, resolveCheck.isSelected());
+    }
+  }
+
+  void submitReviewUpdate(long spamReportId, SpamReportStatus newStatus, String resolutionNote) {
+    if (requestSender == null) {
+      setStatusMessage("Admin socket client is not available.", true);
+      return;
+    }
+    String normalizedNote =
+        resolutionNote == null || resolutionNote.isBlank() ? null : resolutionNote.strip();
+    SpamReportUpdate payload = new SpamReportUpdate(spamReportId, newStatus, normalizedNote);
+
+    actionInFlight = true;
+    updateSelectionControls();
+    setStatusMessage("Updating report #" + spamReportId + "...", false);
+
+    try {
+      requestSender
+          .apply(ActionType.ADMIN_UPDATE_SPAM_REPORT, payload)
+          .whenComplete(
+              (response, error) ->
+                  SwingUtilities.invokeLater(
+                      () -> {
+                        actionInFlight = false;
+                        updateSelectionControls();
+                        if (error != null) {
+                          setStatusMessage("Unable to update report: " + errorMessage(error), true);
+                          return;
+                        }
+                        if (!isSuccessful(response)) {
+                          setStatusMessage(
+                              response == null || response.message() == null
+                                  ? "Server rejected the report update."
+                                  : response.message(),
+                              true);
+                          return;
+                        }
+                        setStatusMessage(
+                            "Updated report #"
+                                + spamReportId
+                                + " to "
+                                + formatStatus(newStatus.name())
+                                + ".",
+                            false);
+                        applyFiltersAndRefresh();
+                      }));
+    } catch (RuntimeException error) {
+      actionInFlight = false;
+      updateSelectionControls();
+      setStatusMessage("Unable to update report: " + error.getMessage(), true);
+    }
+  }
+
+  void submitLockAccount(SpamReportInfo report, boolean alsoMarkResolved) {
+    if (requestSender == null) {
+      setStatusMessage("Admin socket client is not available.", true);
+      return;
+    }
+    if (report == null || report.reportedUser() == null) {
+      setStatusMessage("Reported user account is unavailable.", true);
+      return;
+    }
+    UserSummary reported = report.reportedUser();
+    if (reported.accountStatus() != AccountStatus.ACTIVE) {
+      setStatusMessage(
+          "Account @"
+              + reported.username()
+              + " is already "
+              + formatStatus(reported.accountStatus().name())
+              + ".",
+          true);
+      return;
+    }
+
+    AccountStatusUpdate payload = new AccountStatusUpdate(reported.userId(), AccountStatus.LOCKED);
+    actionInFlight = true;
+    updateSelectionControls();
+    setStatusMessage("Locking account @" + reported.username() + "...", false);
+
+    try {
+      requestSender
+          .apply(ActionType.ADMIN_SET_ACCOUNT_STATUS, payload)
+          .whenComplete(
+              (response, error) ->
+                  SwingUtilities.invokeLater(
+                      () -> {
+                        if (error != null) {
+                          actionInFlight = false;
+                          updateSelectionControls();
+                          setStatusMessage("Unable to lock account: " + errorMessage(error), true);
+                          return;
+                        }
+                        if (!isSuccessful(response)) {
+                          actionInFlight = false;
+                          updateSelectionControls();
+                          setStatusMessage(
+                              response == null || response.message() == null
+                                  ? "Server rejected the account lock request."
+                                  : response.message(),
+                              true);
+                          return;
+                        }
+                        if (alsoMarkResolved) {
+                          submitReviewUpdate(
+                              report.spamReportId(),
+                              SpamReportStatus.RESOLVED,
+                              "Locked reported account @" + reported.username());
+                          return;
+                        }
+                        actionInFlight = false;
+                        updateSelectionControls();
+                        setStatusMessage("Locked account @" + reported.username() + ".", false);
+                        applyFiltersAndRefresh();
+                      }));
+    } catch (RuntimeException error) {
+      actionInFlight = false;
+      updateSelectionControls();
+      setStatusMessage("Unable to lock account: " + error.getMessage(), true);
     }
   }
 
@@ -379,27 +794,55 @@ public final class SpamReportPanel extends JPanel {
   }
 
   private void displayReports(PageResult<SpamReportInfo> page) {
-    tableModel.setRowCount(0);
+    Long previouslySelectedId = getSelectedReport().map(SpamReportInfo::spamReportId).orElse(null);
+
     displayedReports.clear();
-    displayedReports.addAll(page.items());
-    for (SpamReportInfo report : page.items()) {
+    tableModel.setRowCount(0);
+
+    int restoredRow = -1;
+    List<SpamReportInfo> items = page.items();
+    for (int i = 0; i < items.size(); i++) {
+      SpamReportInfo report = items.get(i);
+      displayedReports.add(report);
+      if (previouslySelectedId != null && report.spamReportId() == previouslySelectedId) {
+        restoredRow = i;
+      }
       tableModel.addRow(
           new Object[] {
             "#" + report.spamReportId(),
-            report.reporter() == null ? "[deleted]" : "@" + report.reporter().username(),
-            report.reportedUser() == null ? "[deleted]" : "@" + report.reportedUser().username(),
+            formatUserLabel(report.reporter()),
+            formatUserLabel(report.reportedUser()),
+            formatAccountStatus(report.reportedUser()),
             report.reason(),
-            report.createdAt().format(ChatTheme.FULL_DATETIME_FMT),
-            isLocked(report.reportedUser())
-                ? "Account Locked"
-                : report.status().name().replace('_', ' ')
+            formatTimestamp(report.createdAt()),
+            formatStatus(report.status().name())
           });
     }
-    if (tableModel.getRowCount() > 0) {
+
+    if (restoredRow >= 0) {
+      reportTable.setRowSelectionInterval(restoredRow, restoredRow);
+    } else if (tableModel.getRowCount() > 0) {
       reportTable.setRowSelectionInterval(0, 0);
-    } else {
-      updateSelectedReportBanner();
     }
+    updateSelectionControls();
+  }
+
+  private Optional<SpamReportInfo> getSelectedReport() {
+    int row = reportTable.getSelectedRow();
+    if (row < 0 || row >= displayedReports.size()) {
+      return Optional.empty();
+    }
+    return Optional.of(displayedReports.get(row));
+  }
+
+  private SpamReportStatus selectedStatusFilter() {
+    return switch (statusFilterCombo.getSelectedIndex()) {
+      case 1 -> SpamReportStatus.PENDING;
+      case 2 -> SpamReportStatus.REVIEWING;
+      case 3 -> SpamReportStatus.RESOLVED;
+      case 4 -> SpamReportStatus.DISMISSED;
+      default -> null;
+    };
   }
 
   private SortSpec selectedSort() {
@@ -412,110 +855,112 @@ public final class SpamReportPanel extends JPanel {
     };
   }
 
-  private void updateSelectedReportBanner() {
-    int row = reportTable.getSelectedRow();
+  private void updatePaginationControls() {
+    int displayPage = totalPages == 0 ? 0 : currentPage + 1;
+    pageLabel.setText("Page " + displayPage + " / " + totalPages);
+    prevPageButton.setEnabled(currentPage > 0);
+    nextPageButton.setEnabled(currentPage + 1 < totalPages);
+  }
+
+  private void updateSelectionControls() {
+    Optional<SpamReportInfo> selectedOpt = getSelectedReport();
+    if (selectedOpt.isEmpty()) {
+      selectedIncidentLabel.setText("SELECTED REPORT: None");
+      reviewReportButton.setEnabled(false);
+      lockAccountButton.setEnabled(false);
+      lockAccountButton.setToolTipText("Select a spam report to lock the reported account.");
+      return;
+    }
+
+    SpamReportInfo report = selectedOpt.get();
+    UserSummary reported = report.reportedUser();
+    String reportedLabel = formatUserLabel(reported);
+    String accountStatusText = formatAccountStatus(reported);
+    String reviewStatusText = formatStatus(report.status().name());
+
     selectedIncidentLabel.setText(
-        row < 0
-            ? "SELECTED REPORT: None"
-            : "SELECTED REPORT: "
-                + tableModel.getValueAt(row, 0)
-                + "  •  Reported user: "
-                + tableModel.getValueAt(row, 2));
-    UserSummary offender = selectedReportedUser();
-    if (offender == null) {
-      lockOffenderButton.setEnabled(false);
-      lockOffenderButton.setText("Lock Offending Account");
-      return;
-    }
-    boolean alreadyLocked = isLocked(offender);
-    lockOffenderButton.setEnabled(!alreadyLocked);
-    lockOffenderButton.setText(
-        alreadyLocked
-            ? "Account Already Locked"
-            : "Lock Offending Account (@" + offender.username() + ")");
-  }
+        "SELECTED REPORT: #"
+            + report.spamReportId()
+            + "  •  Reported: "
+            + reportedLabel
+            + " ("
+            + accountStatusText
+            + ")  •  Review: "
+            + reviewStatusText);
 
-  private UserSummary selectedReportedUser() {
-    int row = reportTable.getSelectedRow();
-    if (row < 0 || row >= displayedReports.size()) {
-      return null;
-    }
-    return displayedReports.get(row).reportedUser();
-  }
+    reviewReportButton.setEnabled(!actionInFlight);
 
-  private static boolean isLocked(UserSummary user) {
-    return user != null && user.accountStatus() == AccountStatus.LOCKED;
-  }
-
-  private void handleLockOffendingAccount() {
-    UserSummary offender = selectedReportedUser();
-    if (offender == null || isLocked(offender)) {
-      return;
-    }
-    int confirm =
-        JOptionPane.showConfirmDialog(
-            this,
-            "Are you sure you want to lock the reported account @"
-                + offender.username()
-                + " for spam violations?",
-            "Confirm Account Lock",
-            JOptionPane.YES_NO_OPTION,
-            JOptionPane.WARNING_MESSAGE);
-    if (confirm == JOptionPane.YES_OPTION) {
-      lockSelectedReportedUser();
-    }
-  }
-
-  /** Sends ADMIN_SET_ACCOUNT_STATUS (LOCKED) for the reported user of the selected report. */
-  void lockSelectedReportedUser() {
-    UserSummary offender = selectedReportedUser();
-    if (offender == null || isLocked(offender)) {
-      return;
-    }
-    if (requestSender == null) {
-      statusLabel.setText("Admin socket client is not available.");
-      return;
-    }
-    lockOffenderButton.setEnabled(false);
-    statusLabel.setText("Locking @" + offender.username() + "...");
-    try {
-      requestSender
-          .apply(
-              ActionType.ADMIN_SET_ACCOUNT_STATUS,
-              new AccountStatusUpdate(offender.userId(), AccountStatus.LOCKED))
-          .whenComplete(
-              (response, error) ->
-                  SwingUtilities.invokeLater(
-                      () -> {
-                        if (error != null) {
-                          statusLabel.setText("Unable to lock account: " + errorMessage(error));
-                          updateSelectedReportBanner();
-                        } else if (response == null || !response.success()) {
-                          statusLabel.setText(
-                              response == null || response.message() == null
-                                  ? "The server rejected the account lock."
-                                  : response.message());
-                          updateSelectedReportBanner();
-                        } else {
-                          statusLabel.setText(
-                              "Account @" + offender.username() + " has been locked.");
-                          refreshReports();
-                        }
-                      }));
-    } catch (RuntimeException error) {
-      statusLabel.setText("Unable to lock account: " + error.getMessage());
-      updateSelectedReportBanner();
+    boolean canLock =
+        !actionInFlight && reported != null && reported.accountStatus() == AccountStatus.ACTIVE;
+    lockAccountButton.setEnabled(canLock);
+    if (reported == null) {
+      lockAccountButton.setToolTipText("Reported account reference is no longer available.");
+    } else if (reported.accountStatus() == AccountStatus.LOCKED) {
+      lockAccountButton.setToolTipText("Account @" + reported.username() + " is already locked.");
+    } else if (reported.accountStatus() == AccountStatus.DELETED) {
+      lockAccountButton.setToolTipText("Cannot lock a deleted account.");
+    } else {
+      lockAccountButton.setToolTipText(
+          "Lock @" + reported.username() + " and disconnect active sessions.");
     }
   }
 
   private void clearReports(String message) {
-    tableModel.setRowCount(0);
     displayedReports.clear();
+    tableModel.setRowCount(0);
+    currentPage = 0;
+    totalPages = 0;
     totalReportsValueLabel.setText("0 reports");
     pendingReportsValueLabel.setText("0 pending");
     pageReportsValueLabel.setText("0 reports");
-    updateSelectedReportBanner();
+    updatePaginationControls();
+    updateSelectionControls();
+    setStatusMessage(message, true);
+  }
+
+  private void setStatusMessage(String message, boolean error) {
     statusLabel.setText(message);
+    statusLabel.setForeground(error ? ChatTheme.DANGER_TEXT : ChatTheme.TEXT_SECONDARY);
+  }
+
+  private static void addDetailRow(
+      JPanel panel, GridBagConstraints gbc, int row, String label, String value) {
+    JLabel valueLabel = new JLabel(value);
+    valueLabel.setFont(ChatTheme.FONT_BODY);
+    valueLabel.setForeground(ChatTheme.TEXT_PRIMARY);
+    addComponentRow(panel, gbc, row, label, valueLabel);
+  }
+
+  private static void addComponentRow(
+      JPanel panel, GridBagConstraints gbc, int row, String label, java.awt.Component component) {
+    gbc.gridx = 0;
+    gbc.gridy = row;
+    gbc.weightx = 0;
+    JLabel keyLabel = new JLabel(label);
+    keyLabel.setFont(ChatTheme.FONT_BODY_BOLD);
+    keyLabel.setForeground(ChatTheme.TEXT_SECONDARY);
+    panel.add(keyLabel, gbc);
+
+    gbc.gridx = 1;
+    gbc.weightx = 1.0;
+    panel.add(component, gbc);
+  }
+
+  private static String formatUserLabel(UserSummary user) {
+    return user == null ? "[deleted]" : "@" + user.username();
+  }
+
+  private static String formatAccountStatus(UserSummary user) {
+    return user == null ? "Deleted" : formatStatus(user.accountStatus().name());
+  }
+
+  private static String formatStatus(String raw) {
+    String clean = raw.replace('_', ' ').toLowerCase(Locale.ROOT);
+    return Character.toUpperCase(clean.charAt(0)) + clean.substring(1);
+  }
+
+  private static String formatTimestamp(OffsetDateTime timestamp) {
+    return timestamp.atZoneSameInstant(DISPLAY_ZONE).format(ChatTheme.FULL_DATETIME_FMT);
   }
 
   private static String errorMessage(Throwable error) {

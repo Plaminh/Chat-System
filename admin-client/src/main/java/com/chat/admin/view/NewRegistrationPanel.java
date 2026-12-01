@@ -471,7 +471,7 @@ public final class NewRegistrationPanel extends JPanel {
     String durationText = "";
     if (startDate != null && endDate != null && !startDate.isAfter(endDate)) {
       long days = ChronoUnit.DAYS.between(startDate, endDate) + 1;
-      durationText = " (" + days + " ngày)";
+      durationText = " (" + days + (days == 1 ? " day)" : " days)");
     }
     return (startDate == null ? "Any" : startDate.format(ChatTheme.DATE_FMT))
         + " → "

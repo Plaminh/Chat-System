@@ -1,6 +1,8 @@
 package com.chat.server.handler.impl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.chat.common.dto.RequestEnvelope;
@@ -8,6 +10,7 @@ import com.chat.common.dto.ResponseEnvelope;
 import com.chat.common.dto.admin.SpamReportCreateRequest;
 import com.chat.common.dto.admin.SpamReportFilter;
 import com.chat.common.dto.admin.SpamReportInfo;
+import com.chat.common.dto.common.DateRange;
 import com.chat.common.dto.common.PageRequest;
 import com.chat.common.dto.common.PageResult;
 import com.chat.common.dto.common.SortSpec;
@@ -19,6 +22,8 @@ import com.chat.common.enums.SortDirection;
 import com.chat.common.enums.SpamReportStatus;
 import com.chat.common.enums.UserRole;
 import com.chat.server.config.ProtocolConfig;
+import com.chat.server.exception.InvalidSortFieldException;
+import com.chat.server.handler.ActionDispatcher;
 import com.chat.server.model.SpamReport;
 import com.chat.server.model.User;
 import com.chat.server.model.UserBrief;
@@ -114,15 +119,54 @@ class SpamReportActionHandlerTest {
     spamReports.adminListCalls = 0;
     ResponseEnvelope denied =
         listHandler.handle(
-            request(ActionType.ADMIN_LIST_SPAM_REPORTS, filter),
-            authenticated(7, UserRole.USER));
+            request(ActionType.ADMIN_LIST_SPAM_REPORTS, filter), authenticated(7, UserRole.USER));
     assertEquals(ErrorCode.UNAUTHORIZED, denied.errorCode());
     assertEquals(0, spamReports.adminListCalls);
   }
 
+  @Test
+  void rejectsInvalidSortFieldWithValidationFailedThroughDispatcher() {
+    SpamReportFilter invalidFilter =
+        new SpamReportFilter(
+            null, null, null, new SortSpec("reason", SortDirection.ASC), new PageRequest(0, 20));
+    RequestEnvelope req = request(ActionType.ADMIN_LIST_SPAM_REPORTS, invalidFilter);
+    SessionContext admin = authenticated(1, UserRole.ADMIN);
+
+    assertThrows(InvalidSortFieldException.class, () -> listHandler.handle(req, admin));
+    assertEquals(0, spamReports.adminListCalls);
+
+    ActionDispatcher dispatcher = new ActionDispatcher(mapper, List.of(listHandler));
+    ResponseEnvelope response = dispatcher.dispatch(req, admin);
+    assertFalse(response.success());
+    assertEquals(ErrorCode.VALIDATION_FAILED, response.errorCode());
+  }
+
+  @Test
+  void forwardsDateRangeUsernameStatusAndUsernameSortToRepository() throws Exception {
+    DateRange range = new DateRange(LocalDate.of(2026, 3, 1), LocalDate.of(2026, 3, 31));
+    SpamReportFilter filter =
+        new SpamReportFilter(
+            range,
+            "reported",
+            SpamReportStatus.PENDING,
+            new SortSpec("username", SortDirection.ASC),
+            new PageRequest(1, 20));
+    spamReports.adminPage = new PageResult<>(List.of(report()), 1, 20, 21, 2);
+
+    ResponseEnvelope response =
+        listHandler.handle(
+            request(ActionType.ADMIN_LIST_SPAM_REPORTS, filter), authenticated(1, UserRole.ADMIN));
+
+    assertTrue(response.success());
+    assertEquals(range, spamReports.lastDateRange);
+    assertEquals("reported", spamReports.lastReportedUsername);
+    assertEquals(SpamReportStatus.PENDING, spamReports.lastStatus);
+    assertEquals(new SortSpec("username", SortDirection.ASC), spamReports.lastSort);
+    assertEquals(new PageRequest(1, 20), spamReports.lastPage);
+  }
+
   private SpamReport report() {
-    UserBrief reporter =
-        new UserBrief(7, "reporter", "Reporter", AccountStatus.ACTIVE, CREATED_AT);
+    UserBrief reporter = new UserBrief(7, "reporter", "Reporter", AccountStatus.ACTIVE, CREATED_AT);
     UserBrief reported =
         new UserBrief(42, "reported", "Reported", AccountStatus.ACTIVE, CREATED_AT);
     return new SpamReport(
@@ -202,6 +246,11 @@ class SpamReportActionHandlerTest {
     private int adminListCalls;
     private SpamReport createdReport;
     private PageResult<SpamReport> adminPage = new PageResult<>(List.of(), 0, 20, 0, 0);
+    private DateRange lastDateRange;
+    private String lastReportedUsername;
+    private SpamReportStatus lastStatus;
+    private SortSpec lastSort;
+    private PageRequest lastPage;
 
     private FakeSpamReportRepository() {
       super(new JdbcTemplate());
@@ -220,12 +269,17 @@ class SpamReportActionHandlerTest {
 
     @Override
     public PageResult<SpamReport> findForAdmin(
-        com.chat.common.dto.common.DateRange dateRange,
+        DateRange dateRange,
         String reportedUsername,
         SpamReportStatus status,
         SortSpec sort,
         PageRequest page) {
       adminListCalls++;
+      lastDateRange = dateRange;
+      lastReportedUsername = reportedUsername;
+      lastStatus = status;
+      lastSort = sort;
+      lastPage = page;
       return adminPage;
     }
   }
