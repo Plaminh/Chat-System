@@ -27,7 +27,8 @@ public final class AdminAuthController {
 
   private static final long RESPONSE_TIMEOUT_SECONDS = 5;
 
-  public static final String NOT_ADMIN_MESSAGE = "Tài khoản không có quyền quản trị.";
+  public static final String NOT_ADMIN_MESSAGE =
+      "Account does not have administrator privileges.";
 
   public record AuthResult(boolean success, AdminUserInfo adminUser, String errorMessage) {}
 
@@ -57,11 +58,11 @@ public final class AdminAuthController {
   public CompletableFuture<AuthResult> authenticateAsync(String username, String password) {
     if (username == null || username.trim().isEmpty()) {
       return CompletableFuture.completedFuture(
-          new AuthResult(false, null, "Vui lòng nhập tên đăng nhập quản trị viên."));
+          new AuthResult(false, null, "Please enter an administrator username."));
     }
     if (password == null || password.isEmpty()) {
       return CompletableFuture.completedFuture(
-          new AuthResult(false, null, "Vui lòng nhập mật khẩu."));
+          new AuthResult(false, null, "Please enter your password."));
     }
 
     String cleanUser = username.trim();
@@ -72,7 +73,7 @@ public final class AdminAuthController {
       }
     } catch (IOException ex) {
       return CompletableFuture.completedFuture(
-          new AuthResult(false, null, "Không thể kết nối đến máy chủ: " + ex.getMessage()));
+          new AuthResult(false, null, "Unable to connect to the server: " + ex.getMessage()));
     }
 
     // The password is sent exactly as typed: leading/trailing spaces may be part of it.
@@ -86,7 +87,9 @@ public final class AdminAuthController {
               if (loginResp == null) {
                 return CompletableFuture.completedFuture(
                     new AuthResult(
-                        false, null, "Không thể kết nối đến máy chủ hoặc máy chủ không phản hồi."));
+                        false,
+                        null,
+                        "Unable to connect to the server or the server did not respond."));
               }
               if (!loginResp.success()) {
                 String msg = mapErrorCode(loginResp.errorCode(), loginResp.message());
@@ -100,7 +103,8 @@ public final class AdminAuthController {
                     mapper.treeToValue(loginResp.data(), AuthenticationResult.class);
                 userId = authResult.user().userId();
               } catch (Exception e) {
-                return rejectAndLogout("Lỗi phân tích kết quả xác thực từ máy chủ.");
+                return rejectAndLogout(
+                    "Failed to parse authentication response from the server.");
               }
 
               // Step 2: Verify administrative privileges via ADMIN_GET_USER
@@ -114,14 +118,15 @@ public final class AdminAuthController {
 
   private CompletableFuture<AuthResult> verifyAdminResponse(ResponseEnvelope adminResp) {
     if (adminResp == null) {
-      return rejectAndLogout("Không thể kiểm tra quyền quản trị: máy chủ không phản hồi.");
+      return rejectAndLogout(
+          "Unable to verify administrator privileges: server did not respond.");
     }
     if (!adminResp.success()) {
       if (adminResp.errorCode() == ErrorCode.UNAUTHORIZED) {
         return rejectAndLogout(NOT_ADMIN_MESSAGE);
       }
       return rejectAndLogout(
-          "Không thể kiểm tra quyền quản trị: "
+          "Unable to verify administrator privileges: "
               + mapErrorCode(adminResp.errorCode(), adminResp.message()));
     }
 
@@ -129,7 +134,7 @@ public final class AdminAuthController {
     try {
       adminInfo = mapper.treeToValue(adminResp.data(), AdminUserInfo.class);
     } catch (Exception e) {
-      return rejectAndLogout("Lỗi phân tích thông tin quyền quản trị.");
+      return rejectAndLogout("Failed to parse administrator privilege details.");
     }
     if (adminInfo == null || adminInfo.account().role() != UserRole.ADMIN) {
       return rejectAndLogout(NOT_ADMIN_MESSAGE);
@@ -153,7 +158,7 @@ public final class AdminAuthController {
       return authenticateAsync(username, password)
           .get(3 * RESPONSE_TIMEOUT_SECONDS + 1, TimeUnit.SECONDS);
     } catch (Exception e) {
-      return new AuthResult(false, null, "Quá thời gian kết nối hoặc máy chủ không phản hồi.");
+      return new AuthResult(false, null, "Connection timed out or the server did not respond.");
     }
   }
 
@@ -167,18 +172,18 @@ public final class AdminAuthController {
 
   private String mapErrorCode(ErrorCode code, String fallbackMessage) {
     if (code == null) {
-      return fallbackMessage != null ? fallbackMessage : "Đăng nhập thất bại.";
+      return fallbackMessage != null ? fallbackMessage : "Sign-in failed.";
     }
     return switch (code) {
-      case INVALID_CREDENTIALS -> "Tên đăng nhập hoặc mật khẩu không chính xác.";
-      case ACCOUNT_LOCKED -> "Tài khoản đã bị khóa bởi quản trị viên hệ thống.";
-      case ACCOUNT_DELETED -> "Tài khoản đã bị vô hiệu hóa hoặc xóa.";
+      case INVALID_CREDENTIALS -> "Invalid username or password.";
+      case ACCOUNT_LOCKED -> "Account has been locked by a system administrator.";
+      case ACCOUNT_DELETED -> "Account has been disabled or deleted.";
       case UNAUTHORIZED -> NOT_ADMIN_MESSAGE;
-      case UNAUTHENTICATED -> "Phiên làm việc chưa được xác thực.";
+      case UNAUTHENTICATED -> "Session is not authenticated.";
       default ->
           (fallbackMessage != null && !fallbackMessage.isBlank())
               ? fallbackMessage
-              : "Đăng nhập thất bại (Mã lỗi: " + code + ").";
+              : "Sign-in failed (Error code: " + code + ").";
     };
   }
 }

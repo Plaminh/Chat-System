@@ -11,6 +11,7 @@ import java.awt.Insets;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
+import java.util.Locale;
 import java.util.function.Consumer;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
@@ -81,7 +82,7 @@ public final class MiniCalendarPopup extends JPopupMenu {
 
     JPanel dowPanel = new JPanel(new GridLayout(1, 7, 2, 2));
     dowPanel.setOpaque(false);
-    String[] dows = {"T2", "T3", "T4", "T5", "T6", "T7", "CN"};
+    String[] dows = {"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"};
     for (String dow : dows) {
       JLabel lbl = new JLabel(dow, SwingConstants.CENTER);
       lbl.setFont(new Font("SansSerif", Font.BOLD, 10));
@@ -97,7 +98,7 @@ public final class MiniCalendarPopup extends JPopupMenu {
     // Bottom: Today button
     JPanel footer = new JPanel(new FlowLayout(FlowLayout.CENTER, 4, 0));
     footer.setOpaque(false);
-    JButton todayBtn = ChatTheme.createSecondaryButton("Hôm nay");
+    JButton todayBtn = ChatTheme.createSecondaryButton("Today");
     todayBtn.setFont(ChatTheme.FONT_SMALL);
     todayBtn.addActionListener(
         e -> {
@@ -116,7 +117,8 @@ public final class MiniCalendarPopup extends JPopupMenu {
   }
 
   private void refreshCalendar() {
-    monthYearLabel.setText(currentYearMonth.format(DateTimeFormatter.ofPattern("MMMM yyyy")));
+    monthYearLabel.setText(
+        currentYearMonth.format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH)));
     calendarDaysPanel.removeAll();
 
     LocalDate firstDay = currentYearMonth.atDay(1);

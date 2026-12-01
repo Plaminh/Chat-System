@@ -23,6 +23,7 @@ import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.BiConsumer;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
@@ -40,7 +41,9 @@ import javax.swing.event.DocumentListener;
  */
 public final class DateRangePickerBar extends JPanel {
   private static final DateTimeFormatter ISO_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
-  private static final String[] DAY_HEADERS = {"T2", "T3", "T4", "T5", "T6", "T7", "CN"};
+  private static final DateTimeFormatter MONTH_YEAR_FMT =
+      DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH);
+  private static final String[] DAY_HEADERS = {"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"};
 
   private LocalDate startDate;
   private LocalDate endDate;
@@ -112,18 +115,12 @@ public final class DateRangePickerBar extends JPanel {
   private void createPresets() {
     LocalDate today = LocalDate.now();
 
-    JButton todayBtn =
-        createPresetBtn("Hôm nay", today, today);
-    JButton d7Btn =
-        createPresetBtn("7 ngày", today.minusDays(6), today);
-    JButton d30Btn =
-        createPresetBtn("30 ngày", today.minusDays(29), today);
-    JButton monthBtn =
-        createPresetBtn("Tháng này", today.withDayOfMonth(1), today);
-    JButton yearBtn =
-        createPresetBtn("Năm nay", today.withDayOfYear(1), today);
-    JButton allBtn =
-        createPresetBtn("Toàn bộ", LocalDate.of(2025, 1, 1), today);
+    JButton todayBtn = createPresetBtn("Today", today, today);
+    JButton d7Btn = createPresetBtn("7 Days", today.minusDays(6), today);
+    JButton d30Btn = createPresetBtn("30 Days", today.minusDays(29), today);
+    JButton monthBtn = createPresetBtn("This Month", today.withDayOfMonth(1), today);
+    JButton yearBtn = createPresetBtn("This Year", today.withDayOfYear(1), today);
+    JButton allBtn = createPresetBtn("All Time", LocalDate.of(2025, 1, 1), today);
 
     presetButtons.add(todayBtn);
     presetButtons.add(d7Btn);
@@ -195,13 +192,13 @@ public final class DateRangePickerBar extends JPanel {
   }
 
   private void updateDisplayLabel() {
-    String startStr = startDate != null ? startDate.format(ISO_FMT) : "Bất kỳ";
-    String endStr = endDate != null ? endDate.format(ISO_FMT) : "Bất kỳ";
+    String startStr = startDate != null ? startDate.format(ISO_FMT) : "Any";
+    String endStr = endDate != null ? endDate.format(ISO_FMT) : "Any";
 
     String duration = "";
     if (startDate != null && endDate != null && !startDate.isAfter(endDate)) {
       long days = ChronoUnit.DAYS.between(startDate, endDate) + 1;
-      duration = " (" + days + " ngày)";
+      duration = " (" + days + (days == 1 ? " day)" : " days)");
     }
 
     rangeDisplayBtn.setText("📅  " + startStr + "  ➜  " + endStr + duration + "  ▾");
@@ -253,10 +250,10 @@ public final class DateRangePickerBar extends JPanel {
     private final JPanel daysGrid = new JPanel(new GridLayout(0, 7, 3, 3));
     private final JTextField startInput = new JTextField(9);
     private final JTextField endInput = new JTextField(9);
-    private final JLabel startLbl = new JLabel("Từ:", SwingConstants.RIGHT);
-    private final JLabel endLbl = new JLabel("Đến:", SwingConstants.RIGHT);
+    private final JLabel startLbl = new JLabel("From:", SwingConstants.RIGHT);
+    private final JLabel endLbl = new JLabel("To:", SwingConstants.RIGHT);
     private final JLabel errorLabel = new JLabel("", SwingConstants.CENTER);
-    private final JButton applyBtn = ChatTheme.createPrimaryButton("Áp dụng");
+    private final JButton applyBtn = ChatTheme.createPrimaryButton("Apply");
 
     private final BiConsumer<LocalDate, LocalDate> onApply;
     private final Runnable onCancel;
@@ -287,8 +284,8 @@ public final class DateRangePickerBar extends JPanel {
     }
 
     private void initInteractions() {
-      startInput.setToolTipText("Chọn hoặc nhập ngày bắt đầu (yyyy-MM-dd)");
-      endInput.setToolTipText("Chọn hoặc nhập ngày kết thúc (yyyy-MM-dd)");
+      startInput.setToolTipText("Select or enter start date (yyyy-MM-dd)");
+      endInput.setToolTipText("Select or enter end date (yyyy-MM-dd)");
 
       startInput.addFocusListener(
           new FocusAdapter() {
@@ -384,7 +381,7 @@ public final class DateRangePickerBar extends JPanel {
       JButton prevYearBtn =
           createNavBtn(
               "<<",
-              "Lùi 1 năm",
+              "Previous year",
               () -> {
                 currentYearMonth = currentYearMonth.minusYears(1);
                 renderDays();
@@ -392,7 +389,7 @@ public final class DateRangePickerBar extends JPanel {
       JButton prevMonthBtn =
           createNavBtn(
               "<",
-              "Lùi 1 tháng",
+              "Previous month",
               () -> {
                 currentYearMonth = currentYearMonth.minusMonths(1);
                 renderDays();
@@ -409,7 +406,7 @@ public final class DateRangePickerBar extends JPanel {
       JButton nextMonthBtn =
           createNavBtn(
               ">",
-              "Tiến 1 tháng",
+              "Next month",
               () -> {
                 currentYearMonth = currentYearMonth.plusMonths(1);
                 renderDays();
@@ -417,7 +414,7 @@ public final class DateRangePickerBar extends JPanel {
       JButton nextYearBtn =
           createNavBtn(
               ">>",
-              "Tiến 1 năm",
+              "Next year",
               () -> {
                 currentYearMonth = currentYearMonth.plusYears(1);
                 renderDays();
@@ -464,8 +461,7 @@ public final class DateRangePickerBar extends JPanel {
     }
 
     private void renderDays() {
-      monthLabel.setText(
-          "Tháng " + currentYearMonth.getMonthValue() + ", " + currentYearMonth.getYear());
+      monthLabel.setText(currentYearMonth.format(MONTH_YEAR_FMT));
       daysGrid.removeAll();
 
       LocalDate firstOfMonth = currentYearMonth.atDay(1);
@@ -594,7 +590,7 @@ public final class DateRangePickerBar extends JPanel {
       JPanel btnsRow = new JPanel(new BorderLayout());
       btnsRow.setOpaque(false);
 
-      JButton todayBtn = ChatTheme.createSecondaryButton("Hôm nay");
+      JButton todayBtn = ChatTheme.createSecondaryButton("Today");
       todayBtn.setFont(ChatTheme.FONT_SMALL);
       todayBtn.addActionListener(
           e -> {
@@ -609,7 +605,7 @@ public final class DateRangePickerBar extends JPanel {
       JPanel rightActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
       rightActions.setOpaque(false);
 
-      JButton cancelBtn = ChatTheme.createSecondaryButton("Đóng");
+      JButton cancelBtn = ChatTheme.createSecondaryButton("Close");
       cancelBtn.setFont(ChatTheme.FONT_SMALL);
       cancelBtn.addActionListener(e -> onCancel.run());
 
@@ -652,7 +648,7 @@ public final class DateRangePickerBar extends JPanel {
           parsedStart = LocalDate.parse(sText, ISO_FMT);
         } catch (DateTimeParseException ex) {
           hasError = true;
-          errorMsg = "⚠️ Định dạng ngày bắt đầu không hợp lệ (yyyy-MM-dd)!";
+          errorMsg = "⚠️ Invalid start date format (yyyy-MM-dd).";
         }
       }
 
@@ -661,13 +657,13 @@ public final class DateRangePickerBar extends JPanel {
           parsedEnd = LocalDate.parse(eText, ISO_FMT);
         } catch (DateTimeParseException ex) {
           hasError = true;
-          errorMsg = "⚠️ Định dạng ngày kết thúc không hợp lệ (yyyy-MM-dd)!";
+          errorMsg = "⚠️ Invalid end date format (yyyy-MM-dd).";
         }
       }
 
       if (!hasError && parsedStart != null && parsedEnd != null && parsedStart.isAfter(parsedEnd)) {
         hasError = true;
-        errorMsg = "⚠️ Ngày bắt đầu không thể sau ngày kết thúc. Vui lòng chọn lại!";
+        errorMsg = "⚠️ Start date cannot be after end date. Please choose again.";
       }
 
       if (hasError) {

@@ -271,20 +271,20 @@ public final class AdminLoginDialog extends JDialog {
 
     if (username.isEmpty()) {
       errorLabel.setForeground(ChatTheme.DANGER_TEXT);
-      errorLabel.setText("Vui lòng nhập tên đăng nhập quản trị viên.");
+      errorLabel.setText("Please enter an administrator username.");
       usernameField.requestFocusInWindow();
       return;
     }
     if (password.isEmpty()) {
       errorLabel.setForeground(ChatTheme.DANGER_TEXT);
-      errorLabel.setText("Vui lòng nhập mật khẩu.");
+      errorLabel.setText("Please enter your password.");
       passwordField.requestFocusInWindow();
       return;
     }
 
     setFormEnabled(false);
     errorLabel.setForeground(ChatTheme.PRIMARY);
-    errorLabel.setText("Đang kết nối đến máy chủ...");
+    errorLabel.setText("Connecting to server...");
 
     authController
         .authenticateAsync(username, password)
@@ -295,7 +295,7 @@ public final class AdminLoginDialog extends JDialog {
                       setFormEnabled(true);
                       if (ex != null) {
                         errorLabel.setForeground(ChatTheme.DANGER_TEXT);
-                        errorLabel.setText("Không thể kết nối đến máy chủ: " + ex.getMessage());
+                        errorLabel.setText("Unable to connect to the server: " + ex.getMessage());
                         return;
                       }
 
@@ -306,7 +306,7 @@ public final class AdminLoginDialog extends JDialog {
                           JOptionPane.showMessageDialog(
                               this,
                               result.errorMessage(),
-                              "Truy cập bị từ chối",
+                              "Access Denied",
                               JOptionPane.ERROR_MESSAGE);
                         }
                         return;

@@ -150,7 +150,7 @@ public final class AdminUIComponents {
     btn.setFont(new Font("Segoe UI Emoji", Font.PLAIN, 12));
     btn.setPreferredSize(new Dimension(34, 28));
     btn.setMargin(new Insets(1, 1, 1, 1));
-    btn.setToolTipText("Mở lịch chọn ngày");
+    btn.setToolTipText("Open calendar picker");
     btn.addActionListener(
         e -> {
           LocalDate initial = null;
