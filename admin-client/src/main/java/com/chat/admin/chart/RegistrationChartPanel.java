@@ -2,6 +2,7 @@ package com.chat.admin.chart;
 
 import com.chat.admin.controller.AdminAuthController;
 import com.chat.admin.network.SocketClient;
+import com.chat.admin.view.AdminUIComponents;
 import com.chat.common.dto.ResponseEnvelope;
 import com.chat.common.dto.common.YearRequest;
 import com.chat.common.dto.statistics.MonthlyCount;
@@ -53,7 +54,7 @@ public final class RegistrationChartPanel extends JPanel {
   private final JComboBox<Integer> yearCombo = new JComboBox<>(ChartYears.selectableYears());
   private final JLabel annualTotalLabel = new JLabel("0 signups");
   private final JLabel peakMonthLabel = new JLabel("Aug (0)");
-  private final JLabel monthlyAvgLabel = new JLabel("0.0 / month");
+  private final JLabel monthlyAvgLabel = new JLabel("0.00 / month");
   private final JLabel statusLabel = new JLabel(" ");
   private static final long RESPONSE_TIMEOUT_SECONDS = 5;
   private int requestSeq = 0;
@@ -331,10 +332,10 @@ public final class RegistrationChartPanel extends JPanel {
       }
     }
 
-    double avg = values.length == 0 ? 0.0 : (double) total / values.length;
     annualTotalLabel.setText(NumberFormat.getIntegerInstance().format(total));
     peakMonthLabel.setText(total == 0 ? "—" : MONTHS[maxMonthIdx] + " (" + maxVal + ")");
-    monthlyAvgLabel.setText(String.format("%.1f users", avg));
+    monthlyAvgLabel.setText(
+        AdminUIComponents.formatAverageHalfUp(total, values.length) + " users");
   }
 
   public DefaultCategoryDataset getDataset() {

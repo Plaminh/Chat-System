@@ -236,7 +236,10 @@ public final class UserDetailHistoryDialog extends JDialog {
     JLabel statusBadge = new JLabel("● Status: " + user.getStatusText());
     statusBadge.setFont(ChatTheme.FONT_BADGE);
     statusBadge.setOpaque(true);
-    if (user.isLocked()) {
+    if (user.isDeleted()) {
+      statusBadge.setBackground(AdminUIComponents.DELETED_BADGE_BG);
+      statusBadge.setForeground(AdminUIComponents.DELETED_BADGE_TEXT);
+    } else if (user.isLocked()) {
       statusBadge.setBackground(ChatTheme.DANGER_BG);
       statusBadge.setForeground(ChatTheme.DANGER_TEXT);
     } else {

@@ -104,7 +104,7 @@ public final class FriendStatsPanel extends JPanel {
   private final JTable friendStatsTable = new JTable(tableModel);
 
   private final JLabel matchedUsersValueLabel = new JLabel("0 users");
-  private final JLabel avgDirectFriendsValueLabel = new JLabel("0.0 friends");
+  private final JLabel avgDirectFriendsValueLabel = new JLabel("0.00 friends");
   private final JLabel maxExtendedReachValueLabel = new JLabel("0 connections");
   private final JLabel footerSummaryLabel = new JLabel("Showing 0 user friend statistics records");
 
@@ -155,6 +155,10 @@ public final class FriendStatsPanel extends JPanel {
 
   JButton getPrevPageButton() {
     return prevPageBtn;
+  }
+
+  JLabel getAvgDirectFriendsValueLabel() {
+    return avgDirectFriendsValueLabel;
   }
 
   private void updatePaginationControls() {
@@ -504,7 +508,7 @@ public final class FriendStatsPanel extends JPanel {
     totalPages = 0;
     updatePaginationControls();
     matchedUsersValueLabel.setText("0 users");
-    avgDirectFriendsValueLabel.setText("0.0 friends");
+    avgDirectFriendsValueLabel.setText("0.00 friends");
     maxExtendedReachValueLabel.setText("0 connections");
     footerSummaryLabel.setText(NOT_CONNECTED_MESSAGE);
   }
@@ -542,13 +546,13 @@ public final class FriendStatsPanel extends JPanel {
             createdStr,
             stat.directFriendCount() + " friends",
             stat.friendsOfFriendsCount() + " network reach",
-            stat.user().accountStatus().name()
+            AdminUIComponents.formatAccountStatus(stat.user().accountStatus())
           });
     }
 
-    double avgDirect = items.isEmpty() ? 0.0 : (double) totalDirect / items.size();
     matchedUsersValueLabel.setText(page.totalItems() + " users");
-    avgDirectFriendsValueLabel.setText(String.format("%.1f friends", avgDirect));
+    avgDirectFriendsValueLabel.setText(
+        AdminUIComponents.formatAverageHalfUp(totalDirect, items.size()) + " friends");
     maxExtendedReachValueLabel.setText(maxSecondDegree + " connections");
     footerSummaryLabel.setText(
         "Showing "

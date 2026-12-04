@@ -2,6 +2,8 @@ package com.chat.admin.view;
 
 import static com.chat.common.ui.ChatTheme.*;
 
+import com.chat.common.enums.AccountStatus;
+import com.chat.common.enums.Gender;
 import java.awt.BasicStroke;
 import java.awt.BorderLayout;
 import java.awt.Color;
@@ -17,6 +19,8 @@ import java.awt.RenderingHints;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
 import java.awt.geom.Path2D;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.text.ParseException;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
@@ -42,7 +46,44 @@ import javax.swing.text.MaskFormatter;
  * Admin-specific Swing components, date-field behavior, table renderers, and vector icons.
  */
 public final class AdminUIComponents {
+  public static final Color DELETED_BADGE_BG = new Color(0xE2E8F0);
+  public static final Color DELETED_BADGE_TEXT = new Color(0x475569);
+
   private AdminUIComponents() {}
+
+  /** Formats an {@link AccountStatus} as a human-readable Title Case label. */
+  public static String formatAccountStatus(AccountStatus status) {
+    if (status == null) {
+      return "Deleted";
+    }
+    return switch (status) {
+      case ACTIVE -> "Active";
+      case LOCKED -> "Locked";
+      case DELETED -> "Deleted";
+    };
+  }
+
+  /** Formats {@link Gender} strictly as Male, Female, or Other (never N/A). */
+  public static String formatGender(Gender gender) {
+    if (gender == null) {
+      return "Other";
+    }
+    return switch (gender) {
+      case MALE -> "Male";
+      case FEMALE -> "Female";
+      case OTHER -> "Other";
+    };
+  }
+
+  /** Formats {@code total / count} using arithmetic HALF_UP rounding to 2 decimal places. */
+  public static String formatAverageHalfUp(long total, int count) {
+    if (count <= 0) {
+      return "0.00";
+    }
+    return BigDecimal.valueOf(total)
+        .divide(BigDecimal.valueOf(count), 2, RoundingMode.HALF_UP)
+        .toPlainString();
+  }
 
   public static JPanel createKpiCard(String label, JLabel valueLabel, String caption, Color accent) {
     JPanel card = new JPanel(new BorderLayout(4, 4));
@@ -454,7 +495,11 @@ public final class AdminUIComponents {
           pillBg = SUCCESS_BG;
           setForeground(SUCCESS_TEXT);
           setText("● " + text);
-        } else if (lower.contains("lock") || lower.contains("ban") || lower.contains("deleted")) {
+        } else if (lower.contains("deleted")) {
+          pillBg = DELETED_BADGE_BG;
+          setForeground(DELETED_BADGE_TEXT);
+          setText("● " + text);
+        } else if (lower.contains("lock") || lower.contains("ban")) {
           pillBg = DANGER_BG;
           setForeground(DANGER_TEXT);
           setText("● " + text);

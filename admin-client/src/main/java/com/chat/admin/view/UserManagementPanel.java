@@ -104,7 +104,7 @@ public final class UserManagementPanel extends JPanel {
   private final JTextField searchField =
       ChatTheme.createSearchField("Search by username, full name, or email...", 18);
   private final JComboBox<String> statusCombo =
-      ChatTheme.createComboBox(new String[] {"All Statuses", "Active", "Locked"});
+      ChatTheme.createComboBox(new String[] {"All Statuses", "Active", "Locked", "Deleted"});
   private final JComboBox<String> sortCombo =
       ChatTheme.createComboBox(
           new String[] {
@@ -125,6 +125,11 @@ public final class UserManagementPanel extends JPanel {
   private final JLabel countSummaryLabel = new JLabel("Showing 0 accounts");
   private final JLabel selectedUserLabel = new JLabel("SELECTED: None");
   private final JButton lockToggleBtn = ChatTheme.createSecondaryButton("Lock / Unlock");
+  private final JButton resetPassBtn = ChatTheme.createSecondaryButton("Reset Password");
+  private final JButton deleteBtn = ChatTheme.createDangerButton("Deactivate User");
+  private final JMenuItem lockContextItem = new JMenuItem("Toggle Lock Status");
+  private final JMenuItem resetContextItem = new JMenuItem("Reset Password");
+  private final JMenuItem deleteContextItem = new JMenuItem("Deactivate User");
   private Consumer<AdminUser> historyInspectorCallback;
 
   public UserManagementPanel() {
@@ -169,6 +174,22 @@ public final class UserManagementPanel extends JPanel {
 
   JButton getPrevPageButton() {
     return prevPageBtn;
+  }
+
+  JComboBox<String> getStatusCombo() {
+    return statusCombo;
+  }
+
+  JButton getLockToggleButton() {
+    return lockToggleBtn;
+  }
+
+  JButton getResetPasswordButton() {
+    return resetPassBtn;
+  }
+
+  JButton getDeleteButton() {
+    return deleteBtn;
   }
 
   private boolean isConnected() {
@@ -309,10 +330,8 @@ public final class UserManagementPanel extends JPanel {
 
     lockToggleBtn.addActionListener(e -> handleLockToggle());
 
-    JButton resetPassBtn = ChatTheme.createSecondaryButton("Reset Password");
     resetPassBtn.addActionListener(e -> handlePasswordReset());
 
-    JButton deleteBtn = ChatTheme.createDangerButton("Deactivate User");
     deleteBtn.addActionListener(e -> handleDeleteUser());
 
     JButton historyBtn = ChatTheme.createPrimaryButton("View History & Network");
@@ -368,23 +387,20 @@ public final class UserManagementPanel extends JPanel {
   private void setupTableContextMenu() {
     JPopupMenu contextMenu = new JPopupMenu();
     JMenuItem editItem = new JMenuItem("Edit User Profile");
-    JMenuItem lockItem = new JMenuItem("Toggle Lock Status");
-    JMenuItem resetItem = new JMenuItem("Reset Password");
-    JMenuItem deleteItem = new JMenuItem("Deactivate User");
     JMenuItem historyItem = new JMenuItem("View Login History & Friends");
 
     editItem.addActionListener(
         e -> getSelectedUser().ifPresent(this::showAddOrEditUserDialog));
-    lockItem.addActionListener(e -> handleLockToggle());
-    resetItem.addActionListener(e -> handlePasswordReset());
-    deleteItem.addActionListener(e -> handleDeleteUser());
+    lockContextItem.addActionListener(e -> handleLockToggle());
+    resetContextItem.addActionListener(e -> handlePasswordReset());
+    deleteContextItem.addActionListener(e -> handleDeleteUser());
     historyItem.addActionListener(e -> handleViewHistoryAndFriends());
 
     contextMenu.add(editItem);
-    contextMenu.add(lockItem);
-    contextMenu.add(resetItem);
+    contextMenu.add(lockContextItem);
+    contextMenu.add(resetContextItem);
     contextMenu.addSeparator();
-    contextMenu.add(deleteItem);
+    contextMenu.add(deleteContextItem);
     contextMenu.addSeparator();
     contextMenu.add(historyItem);
 
@@ -437,6 +453,8 @@ public final class UserManagementPanel extends JPanel {
       status = AccountStatus.ACTIVE;
     } else if ("Locked".equalsIgnoreCase(statusFilter)) {
       status = AccountStatus.LOCKED;
+    } else if ("Deleted".equalsIgnoreCase(statusFilter)) {
+      status = AccountStatus.DELETED;
     }
 
     SortSpec sortSpec =
@@ -541,7 +559,7 @@ public final class UserManagementPanel extends JPanel {
         acc.createdAt() != null
             ? acc.createdAt().atZoneSameInstant(ZoneId.of("Asia/Ho_Chi_Minh")).toLocalDateTime()
             : LocalDateTime.now();
-    boolean isLocked = sum.accountStatus() == AccountStatus.LOCKED;
+    AccountStatus accountStatus = sum.accountStatus();
     return new AdminUser(
         String.valueOf(sum.userId()),
         sum.username(),
@@ -549,9 +567,9 @@ public final class UserManagementPanel extends JPanel {
         acc.email(),
         acc.address(),
         acc.dateOfBirth(),
-        acc.gender() != null ? acc.gender().name() : "OTHER",
+        AdminUIComponents.formatGender(acc.gender()),
         created,
-        isLocked,
+        accountStatus,
         0,
         0,
         0,
@@ -575,11 +593,24 @@ public final class UserManagementPanel extends JPanel {
               + ")";
       selectedUserLabel.setText(selectedUserText);
       selectedUserLabel.setToolTipText(selectedUserText);
+      boolean deleted = u.isDeleted();
       lockToggleBtn.setText(u.isLocked() ? "Unlock Account" : "Lock Account");
+      lockToggleBtn.setEnabled(!deleted);
+      resetPassBtn.setEnabled(!deleted);
+      deleteBtn.setEnabled(!deleted);
+      lockContextItem.setEnabled(!deleted);
+      resetContextItem.setEnabled(!deleted);
+      deleteContextItem.setEnabled(!deleted);
     } else {
       selectedUserLabel.setText("SELECTED: None (Select a row to manage account)");
       selectedUserLabel.setToolTipText(null);
       lockToggleBtn.setText("Lock / Unlock");
+      lockToggleBtn.setEnabled(false);
+      resetPassBtn.setEnabled(false);
+      deleteBtn.setEnabled(false);
+      lockContextItem.setEnabled(false);
+      resetContextItem.setEnabled(false);
+      deleteContextItem.setEnabled(false);
     }
   }
 
@@ -626,7 +657,7 @@ public final class UserManagementPanel extends JPanel {
             isEdit ? existingUser.getDateOfBirth().format(ChatTheme.DATE_FMT) : "2002-01-15");
     JComboBox<String> genderInput = new JComboBox<>(new String[] {"Male", "Female", "Other"});
     if (isEdit) {
-      genderInput.setSelectedItem(existingUser.getGender());
+      genderInput.setSelectedItem(AdminUIComponents.formatGender(parseGender(existingUser.getGender())));
     }
 
     JPanel dobRow = new JPanel(new BorderLayout(4, 0));
@@ -860,6 +891,14 @@ public final class UserManagementPanel extends JPanel {
     getSelectedUser()
         .ifPresent(
             user -> {
+              if (user.isDeleted()) {
+                JOptionPane.showMessageDialog(
+                    this,
+                    "Cannot change lock status of a deactivated account.",
+                    "Account Deactivated",
+                    JOptionPane.WARNING_MESSAGE);
+                return;
+              }
               long userId;
               try {
                 userId = Long.parseLong(user.getId());
@@ -910,6 +949,14 @@ public final class UserManagementPanel extends JPanel {
     getSelectedUser()
         .ifPresent(
             user -> {
+              if (user.isDeleted()) {
+                JOptionPane.showMessageDialog(
+                    this,
+                    "Cannot reset password for a deactivated account.",
+                    "Account Deactivated",
+                    JOptionPane.WARNING_MESSAGE);
+                return;
+              }
               JPasswordField newPassField = new JPasswordField(18);
               int result =
                   JOptionPane.showConfirmDialog(
@@ -987,6 +1034,14 @@ public final class UserManagementPanel extends JPanel {
     getSelectedUser()
         .ifPresent(
             user -> {
+              if (user.isDeleted()) {
+                JOptionPane.showMessageDialog(
+                    this,
+                    "Account @" + user.getUsername() + " is already deactivated.",
+                    "Already Deactivated",
+                    JOptionPane.INFORMATION_MESSAGE);
+                return;
+              }
               int confirm =
                   JOptionPane.showConfirmDialog(
                       this,

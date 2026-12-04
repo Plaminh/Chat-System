@@ -70,7 +70,33 @@ class FriendStatsPanelTest {
     assertEquals("@alice", onEdt(() -> panel.getFriendStatsTable().getValueAt(0, 0)));
     assertEquals("7 friends", onEdt(() -> panel.getFriendStatsTable().getValueAt(0, 3)));
     assertEquals("24 network reach", onEdt(() -> panel.getFriendStatsTable().getValueAt(0, 4)));
+    assertEquals("Active", onEdt(() -> panel.getFriendStatsTable().getValueAt(0, 5)));
+    assertEquals("7.00 friends", onEdt(() -> panel.getAvgDirectFriendsValueLabel().getText()));
     assertEquals("Page 1 / 1", onEdt(() -> panel.getPageLabel().getText()));
+  }
+
+  @Test
+  void roundsAverageDirectFriendsHalfUpAndFormatsDeletedStatus() throws Exception {
+    List<FriendStatistic> stats =
+        List.of(
+            stat(101L, "alice", 2, 5, AccountStatus.ACTIVE),
+            stat(102L, "bob", 0, 1, AccountStatus.LOCKED),
+            stat(103L, "erin", 0, 0, AccountStatus.DELETED));
+    startServer(
+        req -> {
+          PageResult<FriendStatistic> result =
+              new PageResult<>(stats, 0, FriendStatsPanel.PAGE_SIZE, 3, 1);
+          return new ResponseEnvelope(
+              req.requestId(), true, mapper.valueToTree(result), null, null);
+        });
+
+    FriendStatsPanel panel = onEdt(() -> new FriendStatsPanel(socketClient));
+
+    waitFor(() -> rowCount(panel) == 3);
+    assertEquals("Active", onEdt(() -> panel.getFriendStatsTable().getValueAt(0, 5)));
+    assertEquals("Locked", onEdt(() -> panel.getFriendStatsTable().getValueAt(1, 5)));
+    assertEquals("Deleted", onEdt(() -> panel.getFriendStatsTable().getValueAt(2, 5)));
+    assertEquals("0.67 friends", onEdt(() -> panel.getAvgDirectFriendsValueLabel().getText()));
   }
 
   @Test
@@ -110,8 +136,13 @@ class FriendStatsPanelTest {
   }
 
   private static FriendStatistic stat(long id, String username, int direct, int second) {
+    return stat(id, username, direct, second, AccountStatus.ACTIVE);
+  }
+
+  private static FriendStatistic stat(
+      long id, String username, int direct, int second, AccountStatus status) {
     UserSummary summary =
-        new UserSummary(id, username, "Name " + id, AccountStatus.ACTIVE, PresenceStatus.OFFLINE);
+        new UserSummary(id, username, "Name " + id, status, PresenceStatus.OFFLINE);
     return new FriendStatistic(summary, OffsetDateTime.now(), direct, second);
   }
 

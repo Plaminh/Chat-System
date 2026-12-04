@@ -6,6 +6,7 @@ import com.chat.common.dto.ResponseEnvelope;
 import com.chat.common.dto.chat.MessageInfo;
 import com.chat.common.dto.chat.SendMessageRequest;
 import com.chat.common.dto.event.MessageEvent;
+import com.chat.common.enums.AccountStatus;
 import com.chat.common.enums.ActionType;
 import com.chat.common.enums.ConversationType;
 import com.chat.common.enums.ErrorCode;
@@ -167,6 +168,13 @@ public class SendMessageHandler implements ActionHandler {
     if (recipientId == 0L || participantIds.size() != 2) {
       return SocialSummarySupport.error(
           request, ErrorCode.INVALID_MEMBERSHIP, "Direct conversation membership is invalid");
+    }
+    var recipient = users.findById(recipientId).orElse(null);
+    if (recipient == null || recipient.accountStatus() == AccountStatus.DELETED) {
+      return SocialSummarySupport.error(
+          request,
+          ErrorCode.ACCOUNT_DELETED,
+          "Cannot send messages to a deactivated account");
     }
     if (blocks.isBlockedEitherWay(senderId, recipientId)) {
       return SocialSummarySupport.error(

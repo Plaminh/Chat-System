@@ -72,7 +72,38 @@ class UserManagementPanelTest {
 
     waitFor(() -> rowCount(panel) == 1);
     assertEquals("101", onEdt(() -> panel.getUserTable().getValueAt(0, 0)));
+    assertEquals("Female", onEdt(() -> panel.getUserTable().getValueAt(0, 4)));
+    assertEquals("Active", onEdt(() -> panel.getUserTable().getValueAt(0, 8)));
     assertEquals("Page 1 / 1", onEdt(() -> panel.getPageLabel().getText()));
+  }
+
+  @Test
+  void rendersDeletedStatusDisablesLifecycleActionsFiltersDeletedAndMapsNullGenderToOther()
+      throws Exception {
+    List<String> requestedStatuses = new CopyOnWriteArrayList<>();
+    startServer(
+        req -> {
+          requestedStatuses.add(req.data().path("accountStatus").asText(""));
+          AdminUserInfo deletedUser = user(102L, "erin", AccountStatus.DELETED, null);
+          return page(req, 0, 1, 1, deletedUser);
+        });
+
+    UserManagementPanel panel = onEdt(() -> new UserManagementPanel(socketClient));
+    waitFor(() -> rowCount(panel) == 1);
+
+    assertEquals("Other", onEdt(() -> panel.getUserTable().getValueAt(0, 4)));
+    assertEquals("Deleted", onEdt(() -> panel.getUserTable().getValueAt(0, 8)));
+    assertFalse(onEdt(() -> panel.getLockToggleButton().isEnabled()));
+    assertFalse(onEdt(() -> panel.getResetPasswordButton().isEnabled()));
+    assertFalse(onEdt(() -> panel.getDeleteButton().isEnabled()));
+
+    onEdt(
+        () -> {
+          panel.getStatusCombo().setSelectedItem("Deleted");
+          return null;
+        });
+
+    waitFor(() -> requestedStatuses.contains("DELETED"));
   }
 
   @Test
@@ -114,13 +145,18 @@ class UserManagementPanelTest {
   }
 
   private static AdminUserInfo user(long id, String username) {
+    return user(id, username, AccountStatus.ACTIVE, Gender.FEMALE);
+  }
+
+  private static AdminUserInfo user(
+      long id, String username, AccountStatus status, Gender gender) {
     return new AdminUserInfo(
         new UserAccountDetail(
-            new UserSummary(id, username, "Name " + id, AccountStatus.ACTIVE, PresenceStatus.OFFLINE),
+            new UserSummary(id, username, "Name " + id, status, PresenceStatus.OFFLINE),
             username + "@example.com",
             "Hanoi",
             LocalDate.of(2001, 5, 20),
-            Gender.FEMALE,
+            gender,
             UserRole.USER,
             OffsetDateTime.now().minusDays(10),
             OffsetDateTime.now()));

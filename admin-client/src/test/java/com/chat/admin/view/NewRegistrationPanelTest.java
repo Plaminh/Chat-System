@@ -93,6 +93,8 @@ class NewRegistrationPanelTest {
         waitFor(() -> panel.getTableModel().getRowCount() == 2
                 && panel.getActiveSignupsLabelText().equals("61 active"));
         // 20:00 UTC on the 26th is 03:00 on the 27th in Vietnam.
+        assertEquals("Male", panel.getTableModel().getValueAt(0, 3));
+        assertEquals("Other", panel.getTableModel().getValueAt(1, 3));
         assertEquals("2026-11-27 03:00", panel.getTableModel().getValueAt(0, 6));
         assertEquals("Active", panel.getTableModel().getValueAt(0, 7));
         assertEquals("Deleted", panel.getTableModel().getValueAt(1, 7));
@@ -133,9 +135,10 @@ class NewRegistrationPanelTest {
 
     private AdminUserInfo user(long id, String username, AccountStatus status, OffsetDateTime createdAt) {
         UserSummary summary = new UserSummary(id, username, "Full " + username, status, PresenceStatus.OFFLINE);
+        Gender gender = status == AccountStatus.DELETED ? null : Gender.MALE;
         return new AdminUserInfo(new UserAccountDetail(
                 summary, username + "@example.test", "Campus 1", LocalDate.of(2001, 1, 1),
-                Gender.MALE, UserRole.USER, createdAt, createdAt));
+                gender, UserRole.USER, createdAt, createdAt));
     }
 
     /** Answers every request on one connection with the given reply. */

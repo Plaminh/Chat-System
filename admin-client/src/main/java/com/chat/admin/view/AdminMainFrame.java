@@ -26,12 +26,10 @@ import javax.swing.BoxLayout;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
-import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.SwingConstants;
-import javax.swing.WindowConstants;
 
 /**
  * Root desktop workspace shell for the Admin Client UI (Task 1 / Screen 2).
@@ -39,7 +37,7 @@ import javax.swing.WindowConstants;
  * <p>Provides a dark slate left navigation sidebar, top contextual header bar, status footer, and a
  * central {@link CardLayout} container hosting all administrative modules.
  */
-public final class AdminMainFrame extends JFrame {
+public final class AdminMainFrame extends JPanel {
   public static final String CARD_USERS = "USER_DIRECTORY";
   public static final String CARD_GROUPS = "GROUP_CHATS";
   public static final String CARD_SPAM = "SPAM_REPORTS";
@@ -67,7 +65,7 @@ public final class AdminMainFrame extends JFrame {
   }
 
   public AdminMainFrame(String adminUsername) {
-    super("ChatAdmin Console v1.0 — System Administration");
+    super(new BorderLayout());
     this.adminUsername = adminUsername == null || adminUsername.isBlank() ? "admin" : adminUsername;
     initFrameLayout();
     registerDefaultCards();
@@ -122,15 +120,9 @@ public final class AdminMainFrame extends JFrame {
   }
 
   private void initFrameLayout() {
-    setDefaultCloseOperation(WindowConstants.EXIT_ON_CLOSE);
-    setMinimumSize(new Dimension(980, 660));
-    setSize(1280, 800);
-    setLocationRelativeTo(null);
+    setBackground(ChatTheme.CANVAS_BG);
 
-    JPanel root = new JPanel(new BorderLayout());
-    root.setBackground(ChatTheme.CANVAS_BG);
-
-    root.add(buildSidebar(), BorderLayout.WEST);
+    add(buildSidebar(), BorderLayout.WEST);
 
     JPanel centerWrapper = new JPanel(new BorderLayout());
     centerWrapper.setBackground(ChatTheme.CANVAS_BG);
@@ -141,8 +133,7 @@ public final class AdminMainFrame extends JFrame {
     centerWrapper.add(cardContainer, BorderLayout.CENTER);
     centerWrapper.add(buildStatusFooter(), BorderLayout.SOUTH);
 
-    root.add(centerWrapper, BorderLayout.CENTER);
-    setContentPane(root);
+    add(centerWrapper, BorderLayout.CENTER);
   }
 
   private JPanel buildSidebar() {
@@ -169,16 +160,7 @@ public final class AdminMainFrame extends JFrame {
         AdminUIComponents.createVectorIcon(NavIconType.SHIELD, new Color(0x60A5FA), 18));
     logoLabel.setIconTextGap(8);
 
-    JLabel suiteBadge = new JLabel("v1.0");
-    suiteBadge.setFont(ChatTheme.FONT_BADGE);
-    suiteBadge.setForeground(new Color(0x93C5FD));
-    suiteBadge.setBorder(
-        BorderFactory.createCompoundBorder(
-            BorderFactory.createLineBorder(new Color(0x1E3A8A), 1, true),
-            BorderFactory.createEmptyBorder(2, 6, 2, 6)));
-
     brandRow.add(logoLabel, BorderLayout.WEST);
-    brandRow.add(suiteBadge, BorderLayout.EAST);
     topBox.add(brandRow);
     topBox.add(Box.createVerticalStrut(14));
 
@@ -511,7 +493,6 @@ public final class AdminMainFrame extends JFrame {
         new AdminAuthController().logoutAsync().get(2, TimeUnit.SECONDS);
       } catch (Exception ignored) {
       }
-      dispose();
       if (signOutHandler != null) {
         signOutHandler.run();
       }

@@ -1,5 +1,6 @@
 package com.chat.admin.model;
 
+import com.chat.common.enums.AccountStatus;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
@@ -15,7 +16,7 @@ public final class AdminUser {
   private LocalDate dateOfBirth;
   private String gender;
   private LocalDateTime createdAt;
-  private boolean locked;
+  private AccountStatus accountStatus;
   private String passwordHash;
   private int directFriendCount;
   private int friendsOfFriendsCount;
@@ -38,6 +39,38 @@ public final class AdminUser {
       int appOpenCount,
       int chattedUsersCount,
       int chattedGroupsCount) {
+    this(
+        id,
+        username,
+        fullName,
+        email,
+        address,
+        dateOfBirth,
+        gender,
+        createdAt,
+        locked ? AccountStatus.LOCKED : AccountStatus.ACTIVE,
+        directFriendCount,
+        friendsOfFriendsCount,
+        appOpenCount,
+        chattedUsersCount,
+        chattedGroupsCount);
+  }
+
+  public AdminUser(
+      String id,
+      String username,
+      String fullName,
+      String email,
+      String address,
+      LocalDate dateOfBirth,
+      String gender,
+      LocalDateTime createdAt,
+      AccountStatus accountStatus,
+      int directFriendCount,
+      int friendsOfFriendsCount,
+      int appOpenCount,
+      int chattedUsersCount,
+      int chattedGroupsCount) {
     this.id = id;
     this.username = username;
     this.fullName = fullName;
@@ -46,7 +79,7 @@ public final class AdminUser {
     this.dateOfBirth = dateOfBirth;
     this.gender = gender;
     this.createdAt = createdAt;
-    this.locked = locked;
+    this.accountStatus = accountStatus != null ? accountStatus : AccountStatus.ACTIVE;
     this.passwordHash = "bcrypt$mock$hash";
     this.directFriendCount = directFriendCount;
     this.friendsOfFriendsCount = friendsOfFriendsCount;
@@ -115,16 +148,32 @@ public final class AdminUser {
     this.createdAt = createdAt;
   }
 
+  public AccountStatus getAccountStatus() {
+    return accountStatus;
+  }
+
+  public void setAccountStatus(AccountStatus accountStatus) {
+    this.accountStatus = accountStatus != null ? accountStatus : AccountStatus.ACTIVE;
+  }
+
   public boolean isLocked() {
-    return locked;
+    return accountStatus == AccountStatus.LOCKED;
+  }
+
+  public boolean isDeleted() {
+    return accountStatus == AccountStatus.DELETED;
   }
 
   public void setLocked(boolean locked) {
-    this.locked = locked;
+    this.accountStatus = locked ? AccountStatus.LOCKED : AccountStatus.ACTIVE;
   }
 
   public String getStatusText() {
-    return locked ? "Locked" : "Active";
+    return switch (accountStatus) {
+      case ACTIVE -> "Active";
+      case LOCKED -> "Locked";
+      case DELETED -> "Deleted";
+    };
   }
 
   public String getPasswordHash() {

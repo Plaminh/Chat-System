@@ -31,7 +31,17 @@ class ActivityChartPanelTest {
     assertEquals("720", panel.getAnnualActiveTotalLabel().getText());
     assertTrue(panel.getPeakActivityMonthLabel().getText().contains("Dec"));
     assertTrue(panel.getPeakActivityMonthLabel().getText().contains("115"));
-    assertTrue(panel.getMonthlyAvgActiveLabel().getText().contains("60.0"));
+    assertEquals("60.00 users", panel.getMonthlyAvgActiveLabel().getText());
+  }
+
+  @Test
+  void roundsMonthlyActiveAverageHalfUpToTwoDecimalPlaces() {
+    ActivityChartPanel panel = new ActivityChartPanel(null);
+    panel.populateFromMonthlyCounts(2026, List.of(new MonthlyCount(2026, 1, 2L)));
+    assertEquals("0.17 users", panel.getMonthlyAvgActiveLabel().getText());
+
+    panel.populateFromMonthlyCounts(2026, List.of(new MonthlyCount(2026, 1, 1L)));
+    assertEquals("0.08 users", panel.getMonthlyAvgActiveLabel().getText());
   }
 
   @Test

@@ -414,7 +414,7 @@ public final class NewRegistrationPanel extends JPanel {
     for (AdminUserInfo info : pageResult.items()) {
       var acc = info.account();
       var summary = acc.summary();
-      String genderText = acc.gender() != null ? acc.gender().name() : "N/A";
+      String genderText = AdminUIComponents.formatGender(acc.gender());
       String dobText =
           acc.dateOfBirth() != null ? acc.dateOfBirth().format(ChatTheme.DATE_FMT) : "N/A";
       tableModel.addRow(

@@ -31,7 +31,17 @@ class RegistrationChartPanelTest {
     assertEquals("780", panel.getAnnualTotalLabel().getText());
     assertTrue(panel.getPeakMonthLabel().getText().contains("Dec"));
     assertTrue(panel.getPeakMonthLabel().getText().contains("120"));
-    assertTrue(panel.getMonthlyAvgLabel().getText().contains("65.0"));
+    assertEquals("65.00 users", panel.getMonthlyAvgLabel().getText());
+  }
+
+  @Test
+  void roundsMonthlyAverageHalfUpToTwoDecimalPlaces() {
+    RegistrationChartPanel panel = new RegistrationChartPanel(null);
+    panel.populateFromMonthlyCounts(2026, List.of(new MonthlyCount(2026, 1, 2L)));
+    assertEquals("0.17 users", panel.getMonthlyAvgLabel().getText());
+
+    panel.populateFromMonthlyCounts(2026, List.of(new MonthlyCount(2026, 1, 1L)));
+    assertEquals("0.08 users", panel.getMonthlyAvgLabel().getText());
   }
 
   @Test

@@ -90,6 +90,18 @@ public class ConversationMemberRepository {
         Long.class);
   }
 
+  /** Groups in which the user is currently an active member. */
+  public List<Long> findActiveGroupIds(long userId) {
+    return jdbc.queryForList(
+        "SELECT c.conversation_id FROM conversation_members cm"
+            + " JOIN conversations c ON c.conversation_id = cm.conversation_id"
+            + " WHERE cm.user_id = :user AND cm.left_at IS NULL"
+            + " AND c.conversation_type = 'group'"
+            + " ORDER BY c.conversation_id",
+        Map.of("user", userId),
+        Long.class);
+  }
+
   /** Encrypted groups in which the user is currently an active member. */
   public List<Long> findActiveEncryptedGroupIds(long userId) {
     return jdbc.queryForList(
