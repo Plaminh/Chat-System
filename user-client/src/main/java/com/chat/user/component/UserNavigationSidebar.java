@@ -113,7 +113,7 @@ public final class UserNavigationSidebar extends JPanel {
         };
     profileCard.setOpaque(false);
     profileCard.setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12));
-    profileCard.setAlignmentX(LEFT_ALIGNMENT);
+    profileCard.setAlignmentX(CENTER_ALIGNMENT);
     profileCard.setPreferredSize(new Dimension(NAV_ITEM_WIDTH, 54));
     profileCard.setMaximumSize(new Dimension(NAV_ITEM_WIDTH, 54));
     profileCard.setMinimumSize(new Dimension(NAV_ITEM_WIDTH, 54));

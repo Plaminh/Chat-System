@@ -28,6 +28,16 @@ Changed: Both user-search views request an unfiltered server page when opened; t
 
 Verification: `mvn -pl user-client -am test` passed (common: 67 tests; user-client: 83 tests, 0 failures). `git diff --check` passed. No branch, commit, push, schema, REST, WebSocket, or unrelated module changes were made.
 
+## 2026-12-05 - U15: splitter recovery and chat/sidebar surface alignment
+
+Tool: Codex.
+
+Asked for: Restore two-way splitter dragging, keep the message area uniformly gray even when it has little or no content, and center the complete sidebar profile frame.
+
+Changed: The chat panes now have explicit minimum widths, continuous divider layout, and a persistent draggable divider. The message panel, scroll pane, and viewport are all opaque with the same canvas background. The profile frame uses centered alignment within the sidebar.
+
+Verification: `mvn -pl user-client -am test` passed (common: 67 tests; user-client: 83 tests, 0 failures). No branch, commit, push, schema, REST, WebSocket, or unrelated module changes were made.
+
 Asked for: Initialize a Java 21 Maven multi-module chat-system foundation with four modules (`common`, `admin-client`, `user-client`, `server`), Swing/FlatLaf clients, a non-web Spring Boot TCP Socket server, Spring JDBC/PostgreSQL configuration, and a minimal PING/PONG test flow.
 
 Changed: Follow-up corrections were requested after auditing the generated foundation; these are recorded in the next entry. No manual source-code rewrite was reported for initialization.
