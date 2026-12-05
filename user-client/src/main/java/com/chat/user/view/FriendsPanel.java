@@ -67,6 +67,7 @@ public final class FriendsPanel extends JPanel {
 
   private final List<FriendEntry> friends = new ArrayList<>();
   private final List<UserSummary> userSearchResults = new ArrayList<>();
+  private final List<UserSummary> blockedUsers = new ArrayList<>();
   private final Set<Long> sentRequestUserIds = new HashSet<>();
   private final Set<Long> onlineFriendIds = new HashSet<>();
 
@@ -81,6 +82,8 @@ public final class FriendsPanel extends JPanel {
   private final JButton userSearchButton = ChatTheme.createPrimaryButton("Search");
   private final JLabel searchFeedbackLabel = new JLabel(" ", SwingConstants.LEFT);
   private final JPanel userSearchList = new JPanel();
+  private final JPanel blockedUserList = new JPanel();
+  private final JLabel blockedFeedbackLabel = new JLabel(" ", SwingConstants.LEFT);
 
   private final Timer filterRefreshTimer;
   private List<FriendEntry> visibleFriends = List.of();
@@ -187,18 +190,10 @@ public final class FriendsPanel extends JPanel {
     if (query.startsWith("@")) {
       query = query.substring(1).trim();
     }
-    if (query.isEmpty()) {
-      userSearchResults.clear();
-      hasSearchedUsers = false;
-      renderSearchResults();
-      showSearchFeedback("Enter a username or full name to search.", ChatTheme.DANGER);
-      return;
-    }
-
     long seq = ++searchRequestSeq;
-    showSearchFeedback("Searching users...", ChatTheme.TEXT_MUTED);
+    showSearchFeedback(query.isEmpty() ? "Loading users..." : "Searching users...", ChatTheme.TEXT_MUTED);
     requestSender
-        .apply(ActionType.SEARCH_USERS, new UserSearchRequest(query, new PageRequest(0, SEARCH_PAGE_SIZE)))
+        .apply(ActionType.SEARCH_USERS, new UserSearchRequest(query.isEmpty() ? null : query, new PageRequest(0, SEARCH_PAGE_SIZE)))
         .whenComplete(
             (response, error) ->
                 SwingUtilities.invokeLater(
@@ -327,6 +322,14 @@ public final class FriendsPanel extends JPanel {
     tabs.setFont(ChatTheme.FONT_BODY_BOLD);
     tabs.addTab("My Friends", buildFriendsTab());
     tabs.addTab("Find & Add Friends", buildFindFriendsTab());
+    tabs.addTab("Block List", buildBlockedUsersTab());
+    tabs.addChangeListener(event -> {
+      if (tabs.getSelectedIndex() == 1 && !hasSearchedUsers) {
+        searchUsers();
+      } else if (tabs.getSelectedIndex() == 2) {
+        refreshBlockedUsers();
+      }
+    });
     add(tabs, BorderLayout.CENTER);
   }
 
@@ -455,6 +458,91 @@ public final class FriendsPanel extends JPanel {
     panel.add(top, BorderLayout.NORTH);
     panel.add(scrollPane, BorderLayout.CENTER);
     return panel;
+  }
+
+  private JPanel buildBlockedUsersTab() {
+    JPanel panel = new JPanel(new BorderLayout(ChatTheme.SPACE_MD, ChatTheme.SPACE_MD));
+    panel.setBackground(ChatTheme.CANVAS_BG);
+    panel.setBorder(BorderFactory.createEmptyBorder(ChatTheme.SPACE_MD, 0, 0, 0));
+    JLabel title = new JLabel("Block List");
+    title.setFont(ChatTheme.FONT_TITLE);
+    title.setForeground(ChatTheme.TEXT_PRIMARY);
+    JLabel subtitle = new JLabel("Users you blocked. Unblock someone to restore contact.");
+    subtitle.setFont(ChatTheme.FONT_BODY);
+    subtitle.setForeground(ChatTheme.TEXT_MUTED);
+    JPanel heading = new JPanel(new GridLayout(0, 1, 0, ChatTheme.SPACE_XS));
+    heading.setOpaque(false);
+    heading.add(title);
+    heading.add(subtitle);
+    blockedFeedbackLabel.setFont(ChatTheme.FONT_SMALL);
+    blockedFeedbackLabel.setForeground(ChatTheme.TEXT_MUTED);
+    heading.add(blockedFeedbackLabel);
+    blockedUserList.setLayout(new BoxLayout(blockedUserList, BoxLayout.Y_AXIS));
+    blockedUserList.setBackground(ChatTheme.CANVAS_BG);
+    JScrollPane scroll = new JScrollPane(blockedUserList);
+    scroll.setBorder(BorderFactory.createEmptyBorder());
+    scroll.getViewport().setBackground(ChatTheme.CANVAS_BG);
+    panel.add(heading, BorderLayout.NORTH);
+    panel.add(scroll, BorderLayout.CENTER);
+    return panel;
+  }
+
+  private void refreshBlockedUsers() {
+    blockedFeedbackLabel.setText("Loading blocked users...");
+    requestSender.apply(ActionType.LIST_BLOCKED_USERS, null).whenComplete(
+        (response, error) -> SwingUtilities.invokeLater(() -> {
+          if (error != null || response == null || !response.success() || response.data() == null) {
+            blockedFeedbackLabel.setText("Could not load the block list.");
+            return;
+          }
+          try {
+            blockedUsers.clear();
+            blockedUsers.addAll(decoder.decodeList(response.data(), UserSummary.class));
+            blockedFeedbackLabel.setText(blockedUsers.size() + " blocked user(s).");
+            renderBlockedUsers();
+          } catch (JsonProcessingException exception) {
+            blockedFeedbackLabel.setText("The server returned an invalid block list.");
+          }
+        }));
+  }
+
+  private void renderBlockedUsers() {
+    blockedUserList.removeAll();
+    if (blockedUsers.isEmpty()) {
+      blockedUserList.add(emptyLabel("Your block list is empty."));
+    } else {
+      for (UserSummary user : blockedUsers) {
+        JPanel row = ChatTheme.createCardPanel();
+        row.setLayout(new BorderLayout(ChatTheme.SPACE_MD, ChatTheme.SPACE_MD));
+        JLabel identity = new JLabel(user.fullName() + "  •  @" + user.username());
+        identity.setFont(ChatTheme.FONT_BODY_BOLD);
+        identity.setForeground(ChatTheme.TEXT_PRIMARY);
+        JButton unblock = ChatTheme.createSecondaryButton("Unblock");
+        unblock.addActionListener(event -> unblockUser(user, unblock));
+        row.add(identity, BorderLayout.CENTER);
+        row.add(unblock, BorderLayout.EAST);
+        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, row.getPreferredSize().height));
+        blockedUserList.add(row);
+        blockedUserList.add(Box.createVerticalStrut(ChatTheme.SPACE_SM));
+      }
+    }
+    blockedUserList.revalidate();
+    blockedUserList.repaint();
+  }
+
+  private void unblockUser(UserSummary user, JButton button) {
+    button.setEnabled(false);
+    requestSender.apply(ActionType.UNBLOCK_USER, new UserTarget(user.userId())).whenComplete(
+        (response, error) -> SwingUtilities.invokeLater(() -> {
+          if (error != null || response == null || !response.success()) {
+            button.setEnabled(true);
+            blockedFeedbackLabel.setText("Could not unblock @" + user.username() + ".");
+            return;
+          }
+          blockedUsers.removeIf(item -> item.userId() == user.userId());
+          renderBlockedUsers();
+          blockedFeedbackLabel.setText("Unblocked @" + user.username() + ".");
+        }));
   }
 
   private void onFriendFilterChanged() {

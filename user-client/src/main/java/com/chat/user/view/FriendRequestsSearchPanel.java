@@ -21,6 +21,7 @@ import com.chat.user.model.UserProfile;
 import com.chat.user.network.SocketClient;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import java.awt.BorderLayout;
+import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.GridLayout;
 import java.util.ArrayList;
@@ -424,6 +425,8 @@ public final class FriendRequestsSearchPanel extends JPanel {
     }
     row.add(identity, BorderLayout.CENTER);
     row.add(actions, BorderLayout.EAST);
+    Dimension preferred = row.getPreferredSize();
+    row.setMaximumSize(new Dimension(Integer.MAX_VALUE, preferred.height));
     return row;
   }
 

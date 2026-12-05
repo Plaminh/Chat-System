@@ -94,15 +94,7 @@ public final class UserNavigationSidebar extends JPanel {
             ChatTheme.NavigationIcon.CHAT, new Color(0x60A5FA), 18));
     brand.setIconTextGap(8);
 
-    JLabel version = new JLabel("v1.0");
-    version.setFont(ChatTheme.FONT_SECTION);
-    version.setForeground(new Color(0x93C5FD));
-    version.setBorder(
-        BorderFactory.createCompoundBorder(
-            BorderFactory.createLineBorder(new Color(0x1E3A8A), 1, true),
-            BorderFactory.createEmptyBorder(2, 6, 2, 6)));
-    brandRow.add(brand, BorderLayout.WEST);
-    brandRow.add(version, BorderLayout.EAST);
+    brandRow.add(brand, BorderLayout.CENTER);
     top.add(brandRow);
     top.add(Box.createVerticalStrut(14));
 
@@ -151,14 +143,16 @@ public final class UserNavigationSidebar extends JPanel {
     profileName.setToolTipText(displayName + " (@" + username + ")");
     profileName.setMinimumSize(new Dimension(0, 18));
     profileName.setMaximumSize(new Dimension(Integer.MAX_VALUE, 18));
-    profileName.setAlignmentX(LEFT_ALIGNMENT);
+    profileName.setHorizontalAlignment(SwingConstants.CENTER);
+    profileName.setAlignmentX(CENTER_ALIGNMENT);
     profileStatus = new JLabel("● Online Session");
     profileStatus.setFont(new Font("SansSerif", Font.BOLD, 11));
     profileStatus.setForeground(ChatTheme.SUCCESS);
     profileStatus.setToolTipText("Online Session");
     profileStatus.setMinimumSize(new Dimension(0, 18));
     profileStatus.setMaximumSize(new Dimension(Integer.MAX_VALUE, 18));
-    profileStatus.setAlignmentX(LEFT_ALIGNMENT);
+    profileStatus.setHorizontalAlignment(SwingConstants.CENTER);
+    profileStatus.setAlignmentX(CENTER_ALIGNMENT);
     profileText.add(profileName);
     profileText.add(profileStatus);
 

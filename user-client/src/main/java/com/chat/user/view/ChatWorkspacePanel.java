@@ -561,9 +561,9 @@ public final class ChatWorkspacePanel extends JPanel {
     header.add(headerActions, BorderLayout.EAST);
 
     messageList.setLayout(new javax.swing.BoxLayout(messageList, javax.swing.BoxLayout.Y_AXIS));
-    messageList.setBackground(ChatTheme.CANVAS_BG);
+    messageList.setBackground(ChatTheme.SURFACE_WHITE);
     messageScroll.setBorder(BorderFactory.createEmptyBorder());
-    messageScroll.getViewport().setBackground(ChatTheme.CANVAS_BG);
+    messageScroll.getViewport().setBackground(ChatTheme.SURFACE_WHITE);
 
     composer.setFont(ChatTheme.FONT_BODY);
     composer.setLineWrap(true);

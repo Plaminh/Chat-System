@@ -23,6 +23,8 @@ import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
+import javax.swing.JComboBox;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
@@ -39,7 +41,7 @@ public final class ProfileSettingsPanel extends JPanel {
   private final JTextField emailField = ChatTheme.createTextField(24);
   private final JTextField addressField = ChatTheme.createTextField(24);
   private final JTextField dateOfBirthField = ChatTheme.createTextField(24);
-  private final JTextField genderField = ChatTheme.createTextField(24);
+  private final GenderComboBox genderField = new GenderComboBox();
   private final JLabel feedbackLabel = new JLabel(" ", SwingConstants.RIGHT);
   private final JButton cancelButton = ChatTheme.createSecondaryButton("Cancel");
   private final JButton saveButton = ChatTheme.createPrimaryButton("Save Changes");
@@ -102,7 +104,7 @@ public final class ProfileSettingsPanel extends JPanel {
     return dateOfBirthField;
   }
 
-  JTextField getGenderField() {
+  GenderComboBox getGenderField() {
     return genderField;
   }
 
@@ -160,7 +162,7 @@ public final class ProfileSettingsPanel extends JPanel {
     Gender gender;
     try {
       gender =
-          genderText.isEmpty() || genderText.equalsIgnoreCase("Not specified")
+              genderText.equalsIgnoreCase("Not specified")
               ? null
               : Gender.valueOf(genderText.toUpperCase(Locale.ROOT));
     } catch (IllegalArgumentException exception) {
@@ -300,7 +302,7 @@ public final class ProfileSettingsPanel extends JPanel {
     add(passwordCard, BorderLayout.SOUTH);
   }
 
-  private void addField(JPanel parent, String labelText, JTextField field) {
+  private void addField(JPanel parent, String labelText, JComponent field) {
     JPanel group = new JPanel(new BorderLayout(ChatTheme.SPACE_XS, ChatTheme.SPACE_XS));
     group.setOpaque(false);
     JLabel label = new JLabel(labelText);
@@ -326,7 +328,7 @@ public final class ProfileSettingsPanel extends JPanel {
     emailField.setText("");
     addressField.setText("");
     dateOfBirthField.setText("");
-    genderField.setText("");
+    genderField.setText("Not specified");
   }
 
   private void setEditableFieldsEnabled(boolean enabled) {
@@ -349,5 +351,29 @@ public final class ProfileSettingsPanel extends JPanel {
   private void showFeedback(String message, Color color) {
     feedbackLabel.setText(message);
     feedbackLabel.setForeground(color);
+  }
+
+  static final class GenderComboBox extends JComboBox<String> {
+    GenderComboBox() {
+      super(new String[] {"Male", "Female", "Other", "Not specified"});
+      setBackground(ChatTheme.SURFACE_WHITE);
+      setFont(ChatTheme.FONT_BODY);
+      setSelectedItem("Not specified");
+    }
+
+    void setText(String value) {
+      for (int index = 0; index < getItemCount(); index++) {
+        if (getItemAt(index).equalsIgnoreCase(value)) {
+          setSelectedIndex(index);
+          return;
+        }
+      }
+      setSelectedItem(value);
+    }
+
+    String getText() {
+      Object selected = getSelectedItem();
+      return selected == null ? "" : selected.toString();
+    }
   }
 }

@@ -4,6 +4,20 @@
 
 Tool: ChatGPT (architecture planning and Codex prompt); OpenAI Codex (VS Code, code generation).
 
+## 2026-12-05 - U13: user chat UI and block list
+
+Tool: Codex.
+
+Asked for: Fix the user-client chat interface: load all users in Find & Add Friends by default, change Profile gender to a select control, remove the chat background striping effect, compact friend request cards vertically, remove the v1.0 sidebar badge, add a Block List with unblock, and center the sidebar branding.
+
+Changed:
+- User client: Find & Add Friends now loads the full searchable user list when opened; Profile gender uses Male/Female/Other options; chat uses a consistent white surface; request cards constrain their vertical size; and the sidebar branding no longer displays a version badge.
+- Common/server: user search accepts an omitted query for an unfiltered list; added LIST_BLOCKED_USERS and UNBLOCK_USER handling over the existing TCP protocol and user_blocks repository.
+
+Kept: the four Maven modules, existing block authorization rules, TCP protocol style, database schema, and client/server boundaries. No branch, commit, push, schema, REST, WebSocket, or unrelated refactoring was introduced.
+
+Verification: mvn -pl user-client -am test passed (common: 67 tests; user-client: 83 tests, 0 failures). mvn -pl user-client,server -am test -DskipTests passed compile. Spotless check reports existing repository-wide formatting violations and changed-file violations; spotless:apply was not run because formatting was not requested.
+
 Asked for: Initialize a Java 21 Maven multi-module chat-system foundation with four modules (`common`, `admin-client`, `user-client`, `server`), Swing/FlatLaf clients, a non-web Spring Boot TCP Socket server, Spring JDBC/PostgreSQL configuration, and a minimal PING/PONG test flow.
 
 Changed: Follow-up corrections were requested after auditing the generated foundation; these are recorded in the next entry. No manual source-code rewrite was reported for initialization.

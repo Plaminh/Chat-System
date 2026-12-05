@@ -279,11 +279,7 @@ public final class UserMainFrame extends JPanel {
                 ChatTheme.SPACE_SM, ChatTheme.SPACE_MD, ChatTheme.SPACE_SM, ChatTheme.SPACE_MD)));
     footerStatusLabel.setFont(ChatTheme.FONT_SMALL);
     footerStatusLabel.setForeground(ChatTheme.TEXT_SECONDARY);
-    JLabel version = new JLabel("Chat System — User Client UI (Version 1.0)");
-    version.setFont(ChatTheme.FONT_SMALL);
-    version.setForeground(ChatTheme.TEXT_MUTED);
     footer.add(footerStatusLabel, BorderLayout.WEST);
-    footer.add(version, BorderLayout.EAST);
     return footer;
   }
 
