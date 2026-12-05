@@ -5,7 +5,6 @@ import com.chat.common.ui.ChatTheme;
 import com.chat.admin.chart.ActivityChartPanel;
 import com.chat.admin.chart.ChartYears;
 import com.chat.admin.chart.RegistrationChartPanel;
-import com.chat.admin.model.AdminMockDataStore;
 import com.chat.admin.view.AdminUIComponents.NavIconType;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
@@ -372,23 +371,9 @@ public final class AdminMainFrame extends JPanel {
             BorderFactory.createMatteBorder(1, 0, 0, 0, ChatTheme.BORDER),
             BorderFactory.createEmptyBorder(6, 20, 6, 20)));
 
-    AdminMockDataStore store = AdminMockDataStore.getInstance();
-    JLabel leftStatus =
-        new JLabel(
-            "● Workspace Ready   |   Total Accounts: "
-                + store.getUsers().size()
-                + "   |   Group Chats: "
-                + store.getGroups().size());
+    JLabel leftStatus = new JLabel("● Workspace Ready");
     leftStatus.setFont(ChatTheme.FONT_SMALL);
     leftStatus.setForeground(ChatTheme.TEXT_SECONDARY);
-
-    store.addChangeListener(
-        () ->
-            leftStatus.setText(
-                "● Workspace Ready   |   Total Accounts: "
-                    + store.getUsers().size()
-                    + "   |   Group Chats: "
-                    + store.getGroups().size()));
 
     footer.add(leftStatus, BorderLayout.WEST);
     return footer;

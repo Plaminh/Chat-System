@@ -107,9 +107,16 @@ Click **Test server connection**. The client sends a `PING` request in one UTF-8
 
 ## Current status
 
-Implemented: executable application entry points, FlatLaf windows, nonblocking client connection checks, bounded concurrent TCP handling, maximum message size enforcement, malformed-message responses, safe cleanup and graceful shutdown, external configuration, Spring JDBC infrastructure, packaging, and automated foundation tests.
+Implemented:
 
-Intentionally deferred: accounts, authentication/authorization, conversations, message delivery, friends, groups, admin statistics/charts, database tables and CRUD, email, and LLM integration. Their packages are reserved without fake implementations.
+- **Platform:** executable entry points, FlatLaf windows, bounded concurrent TCP handling, message size limits, graceful shutdown, external configuration, Spring JDBC persistence, and packaging.
+- **Admin client:** user management (create, update, delete, lock/unlock, password reset, login history, friend list), login list, group chat oversight, spam report moderation, new-registration list, annual registration and active-user charts, friend statistics, and user activity statistics.
+- **User client:** registration, login/logout, profile and password update, password recovery by email, friends, friend requests, blocking, user search, direct chat with real-time delivery and history search, per-user message deletion and history clearing, spam reports, group chat (create, rename, members, admin role, client-side encrypted groups), and LLM writing assistance.
+
+Optional configuration:
+
+- **Password recovery email:** needs `spring.mail.*` in `server.properties`. Without it the server still starts and recovery returns an error.
+- **LLM writing assistance:** needs `chat.writing-assistance.api-key` (and optionally `endpoint` and `model`) in `server.properties`. Without a key the feature returns "requires a server-side provider API key". The key lives only on the server; never commit it.
 
 ## Architecture notes
 

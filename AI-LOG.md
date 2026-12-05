@@ -2270,3 +2270,17 @@ Asked for: Restore two-way splitter dragging, keep the message area uniformly gr
 Changed: The chat panes now have explicit minimum widths, continuous divider layout, and a persistent draggable divider. The message panel, scroll pane, and viewport are all opaque with the same canvas background. The profile frame uses centered alignment within the sidebar.
 
 Verification: `mvn -pl user-client -am test` passed (common: 67 tests; user-client: 83 tests, 0 failures). No branch, commit, push, schema, REST, WebSocket, or unrelated module changes were made.
+
+## 2026-12-05 - Remove admin mock data and refresh README status
+
+Tool: Claude Code.
+
+Asked for: Check the repository against the Final Project requirements, then fix the gaps found: mock data in the admin footer, unused mock controllers, outdated README status, and the LLM and unsend findings.
+
+Changed:
+- Admin client: the status footer no longer reads `AdminMockDataStore` and shows only "Workspace Ready". Deleted `AdminMockDataStore`, the unused `GroupManagementController`, `SpamModerationController` and `UserManagementController`, and the model classes only they used (`FriendConnection`, `GroupChatInfo`, `LoginRecord`, `SpamReportRecord`). No remaining code or test referenced them.
+- README: rewrote "Current status" to match the implemented features and documented the optional SMTP and LLM (`chat.writing-assistance.api-key`) server configuration.
+
+Kept: `UNSEND_MESSAGE` in the shared `ActionType` enum, `MessageRepository.unsend`, and the `UNSEND` history action, because removing them would change the protocol contract; the unsend button is not exposed in the UI and a test asserts that. No API key was added; the LLM feature stays disabled until the developer sets a key in `server.properties`.
+
+Verification: `mvn -pl admin-client -am test` passed with no failures. Spotless and the full build were not run.
