@@ -4,40 +4,6 @@
 
 Tool: ChatGPT (architecture planning and Codex prompt); OpenAI Codex (VS Code, code generation).
 
-## 2026-12-05 - U13: user chat UI and block list
-
-Tool: Codex.
-
-Asked for: Fix the user-client chat interface: load all users in Find & Add Friends by default, change Profile gender to a select control, remove the chat background striping effect, compact friend request cards vertically, remove the v1.0 sidebar badge, add a Block List with unblock, and center the sidebar branding.
-
-Changed:
-- User client: Find & Add Friends now loads the full searchable user list when opened; Profile gender uses Male/Female/Other options; chat uses a consistent white surface; request cards constrain their vertical size; and the sidebar branding no longer displays a version badge.
-- Common/server: user search accepts an omitted query for an unfiltered list; added LIST_BLOCKED_USERS and UNBLOCK_USER handling over the existing TCP protocol and user_blocks repository.
-
-Kept: the four Maven modules, existing block authorization rules, TCP protocol style, database schema, and client/server boundaries. No branch, commit, push, schema, REST, WebSocket, or unrelated refactoring was introduced.
-
-Verification: mvn -pl user-client -am test passed (common: 67 tests; user-client: 83 tests, 0 failures). mvn -pl user-client,server -am test -DskipTests passed compile. Spotless check reports existing repository-wide formatting violations and changed-file violations; spotless:apply was not run because formatting was not requested.
-
-## 2026-12-05 - U14: user list, chat surfaces, groups, and sidebar alignment
-
-Tool: Codex.
-
-Asked for: Show unfiltered users in Friends and Requests, mark existing friends correctly, fix chat pane/splitter colors, compact group rows vertically, and center the sidebar profile block.
-
-Changed: Both user-search views request an unfiltered server page when opened; the Requests view shares the refreshed friend usernames so existing friends display a disabled “Friends” state. The server search handler now accepts a null query safely. The chat message surface is consistently gray with a blue splitter, group rows use their preferred height, and the complete sidebar profile block is centered.
-
-Verification: `mvn -pl user-client -am test` passed (common: 67 tests; user-client: 83 tests, 0 failures). `git diff --check` passed. No branch, commit, push, schema, REST, WebSocket, or unrelated module changes were made.
-
-## 2026-12-05 - U15: splitter recovery and chat/sidebar surface alignment
-
-Tool: Codex.
-
-Asked for: Restore two-way splitter dragging, keep the message area uniformly gray even when it has little or no content, and center the complete sidebar profile frame.
-
-Changed: The chat panes now have explicit minimum widths, continuous divider layout, and a persistent draggable divider. The message panel, scroll pane, and viewport are all opaque with the same canvas background. The profile frame uses centered alignment within the sidebar.
-
-Verification: `mvn -pl user-client -am test` passed (common: 67 tests; user-client: 83 tests, 0 failures). No branch, commit, push, schema, REST, WebSocket, or unrelated module changes were made.
-
 Asked for: Initialize a Java 21 Maven multi-module chat-system foundation with four modules (`common`, `admin-client`, `user-client`, `server`), Swing/FlatLaf clients, a non-web Spring Boot TCP Socket server, Spring JDBC/PostgreSQL configuration, and a minimal PING/PONG test flow.
 
 Changed: Follow-up corrections were requested after auditing the generated foundation; these are recorded in the next entry. No manual source-code rewrite was reported for initialization.
@@ -2270,3 +2236,37 @@ Changed:
 Kept: All four Maven modules, `common` contracts, PostgreSQL schema, `user-client` source, and Admin create-user email duplicate/format validation; did not run `mvn spotless:apply` and did not commit or push.
 
 By hand: Verified `mvn test` across the full reactor after final edits: `common` 67/67 passed, `admin-client` 67 tests (0 failures, 0 errors, 1 pre-existing skip in `UserDetailHistoryDialogTest`), `user-client` 83/83 passed, and `server` 225 tests (0 failures, 0 errors, 66 PostgreSQL-dependent skips). File-scoped `mvn spotless:check` passed with 0 violations on new and rewritten Java files (`AdminApplication`, `AdminLoginPanel`, `AdminLoginPanelTest`, `AdminLoginDialog`, `ConversationMemberRepository`, `AdminDeleteUserHandler`, `AdminDeleteUserHandlerTest`, `SendDirectMessageHandlerTest`). Note that `mvn clean` could not delete `admin-client/target/admin.jar` while the user's running client/server processes held locks on the JARs; stop existing processes before repackaging and visually verifying with PostgreSQL.
+
+## 2026-12-05 - U13: user chat UI and block list
+
+Tool: Codex.
+
+Asked for: Fix the user-client chat interface: load all users in Find & Add Friends by default, change Profile gender to a select control, remove the chat background striping effect, compact friend request cards vertically, remove the v1.0 sidebar badge, add a Block List with unblock, and center the sidebar branding.
+
+Changed:
+- User client: Find & Add Friends now loads the full searchable user list when opened; Profile gender uses Male/Female/Other options; chat uses a consistent white surface; request cards constrain their vertical size; and the sidebar branding no longer displays a version badge.
+- Common/server: user search accepts an omitted query for an unfiltered list; added LIST_BLOCKED_USERS and UNBLOCK_USER handling over the existing TCP protocol and user_blocks repository.
+
+Kept: the four Maven modules, existing block authorization rules, TCP protocol style, database schema, and client/server boundaries. No branch, commit, push, schema, REST, WebSocket, or unrelated refactoring was introduced.
+
+Verification: mvn -pl user-client -am test passed (common: 67 tests; user-client: 83 tests, 0 failures). mvn -pl user-client,server -am test -DskipTests passed compile. Spotless check reports existing repository-wide formatting violations and changed-file violations; spotless:apply was not run because formatting was not requested.
+
+## 2026-12-05 - U14: user list, chat surfaces, groups, and sidebar alignment
+
+Tool: Codex.
+
+Asked for: Show unfiltered users in Friends and Requests, mark existing friends correctly, fix chat pane/splitter colors, compact group rows vertically, and center the sidebar profile block.
+
+Changed: Both user-search views request an unfiltered server page when opened; the Requests view shares the refreshed friend usernames so existing friends display a disabled “Friends” state. The server search handler now accepts a null query safely. The chat message surface is consistently gray with a blue splitter, group rows use their preferred height, and the complete sidebar profile block is centered.
+
+Verification: `mvn -pl user-client -am test` passed (common: 67 tests; user-client: 83 tests, 0 failures). `git diff --check` passed. No branch, commit, push, schema, REST, WebSocket, or unrelated module changes were made.
+
+## 2026-12-05 - U15: splitter recovery and chat/sidebar surface alignment
+
+Tool: Codex.
+
+Asked for: Restore two-way splitter dragging, keep the message area uniformly gray even when it has little or no content, and center the complete sidebar profile frame.
+
+Changed: The chat panes now have explicit minimum widths, continuous divider layout, and a persistent draggable divider. The message panel, scroll pane, and viewport are all opaque with the same canvas background. The profile frame uses centered alignment within the sidebar.
+
+Verification: `mvn -pl user-client -am test` passed (common: 67 tests; user-client: 83 tests, 0 failures). No branch, commit, push, schema, REST, WebSocket, or unrelated module changes were made.
