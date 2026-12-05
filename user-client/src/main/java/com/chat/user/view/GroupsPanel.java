@@ -5,6 +5,7 @@ import com.chat.user.model.GroupConversation;
 import com.chat.user.model.UserProfile;
 import com.chat.user.controller.GroupChatController;
 import java.awt.BorderLayout;
+import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.util.ArrayList;
 import java.util.List;
@@ -221,6 +222,8 @@ public final class GroupsPanel extends JPanel {
     }
     row.add(info, BorderLayout.CENTER);
     row.add(actions, BorderLayout.EAST);
+    Dimension preferred = row.getPreferredSize();
+    row.setMaximumSize(new Dimension(Integer.MAX_VALUE, preferred.height));
     return row;
   }
 

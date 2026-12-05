@@ -181,6 +181,11 @@ public final class UserMainFrame extends JPanel {
       profileSettingsPanel.refreshProfile();
     } else if (destinationView instanceof FriendsPanel panel) {
       panel.refreshFriends();
+    } else if (destinationView instanceof FriendRequestsSearchPanel panel) {
+      if (friendsPanel != null) {
+        friendsPanel.refreshFriends();
+      }
+      panel.refreshRequests();
     } else if (destinationView instanceof GroupsPanel panel) {
       panel.refreshGroups();
     }
@@ -279,11 +284,7 @@ public final class UserMainFrame extends JPanel {
                 ChatTheme.SPACE_SM, ChatTheme.SPACE_MD, ChatTheme.SPACE_SM, ChatTheme.SPACE_MD)));
     footerStatusLabel.setFont(ChatTheme.FONT_SMALL);
     footerStatusLabel.setForeground(ChatTheme.TEXT_SECONDARY);
-    JLabel version = new JLabel("Chat System — User Client UI (Version 1.0)");
-    version.setFont(ChatTheme.FONT_SMALL);
-    version.setForeground(ChatTheme.TEXT_MUTED);
     footer.add(footerStatusLabel, BorderLayout.WEST);
-    footer.add(version, BorderLayout.EAST);
     return footer;
   }
 
@@ -307,7 +308,8 @@ public final class UserMainFrame extends JPanel {
             friend -> {
               showDestination(Destination.GROUPS);
               groupsPanel.startGroupCreationWith(friend.profile());
-            });
+            },
+            friendUsernames);
     friendRequestsPanel =
         new FriendRequestsSearchPanel(
             socketClient,

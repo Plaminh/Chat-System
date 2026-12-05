@@ -263,7 +263,7 @@ public class UserRepository {
     MapSqlParameterSource params =
         new MapSqlParameterSource()
             .addValue("searcher", searcherId)
-            .addValue("pattern", containsPattern(query));
+            .addValue("pattern", containsPattern(query == null ? "" : query));
     long total = jdbc.queryForObject("SELECT count(*)" + from, params, Long.class);
     List<UserBrief> items =
         jdbc.query(

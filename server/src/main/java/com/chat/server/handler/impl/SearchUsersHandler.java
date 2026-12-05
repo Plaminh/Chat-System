@@ -46,7 +46,10 @@ public class SearchUsersHandler implements ActionHandler {
     UserSearchRequest payload =
         ProtocolValidator.decodePayload(mapper, request, UserSearchRequest.class);
     PageResult<UserBrief> page =
-        users.search(session.getUserId(), payload.query().trim(), payload.page());
+        users.search(
+            session.getUserId(),
+            payload.query() == null ? null : payload.query().trim(),
+            payload.page());
 
     List<UserSummary> items =
         page.items().stream()
