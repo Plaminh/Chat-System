@@ -181,6 +181,11 @@ public final class UserMainFrame extends JPanel {
       profileSettingsPanel.refreshProfile();
     } else if (destinationView instanceof FriendsPanel panel) {
       panel.refreshFriends();
+    } else if (destinationView instanceof FriendRequestsSearchPanel panel) {
+      if (friendsPanel != null) {
+        friendsPanel.refreshFriends();
+      }
+      panel.refreshRequests();
     } else if (destinationView instanceof GroupsPanel panel) {
       panel.refreshGroups();
     }
@@ -303,7 +308,8 @@ public final class UserMainFrame extends JPanel {
             friend -> {
               showDestination(Destination.GROUPS);
               groupsPanel.startGroupCreationWith(friend.profile());
-            });
+            },
+            friendUsernames);
     friendRequestsPanel =
         new FriendRequestsSearchPanel(
             socketClient,

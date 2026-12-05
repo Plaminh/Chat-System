@@ -10,6 +10,7 @@ import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.FlowLayout;
 import java.awt.RenderingHints;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
@@ -99,7 +100,7 @@ public final class UserNavigationSidebar extends JPanel {
     top.add(Box.createVerticalStrut(14));
 
     profileCard =
-        new JPanel(new BorderLayout(10, 0)) {
+        new JPanel(new BorderLayout()) {
           @Override
           protected void paintComponent(java.awt.Graphics graphics) {
             Graphics2D g = (Graphics2D) graphics.create();
@@ -169,8 +170,11 @@ public final class UserNavigationSidebar extends JPanel {
           }
         });
 
-    profileCard.add(avatar, BorderLayout.WEST);
-    profileCard.add(profileText, BorderLayout.CENTER);
+    JPanel profileContent = new JPanel(new FlowLayout(FlowLayout.CENTER, 10, 0));
+    profileContent.setOpaque(false);
+    profileContent.add(avatar);
+    profileContent.add(profileText);
+    profileCard.add(profileContent, BorderLayout.CENTER);
     top.add(profileCard);
     return top;
   }

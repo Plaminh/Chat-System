@@ -1,7 +1,6 @@
 package com.chat.user.view;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -134,7 +133,7 @@ class FriendRequestsSearchPanelTest {
   }
 
   @Test
-  void emptySearchDoesNotCallTheServer() throws Exception {
+  void emptySearchLoadsAllUsersFromTheServer() throws Exception {
     Map<ActionType, Object> sent = new ConcurrentHashMap<>();
     FriendRequestsSearchPanel panel =
         createSearchPanel(sent, List.of(), null, new AtomicReference<>());
@@ -143,8 +142,11 @@ class FriendRequestsSearchPanelTest {
     panel.searchUsers();
     flushEdt();
 
-    assertFalse(sent.containsKey(ActionType.SEARCH_USERS));
-    assertEquals("Enter a username or full name to search.", panel.getSearchFeedback().getText());
+    assertTrue(sent.containsKey(ActionType.SEARCH_USERS));
+    UserSearchRequest payload = (UserSearchRequest) sent.get(ActionType.SEARCH_USERS);
+    assertNull(payload.query());
+    assertEquals(new PageRequest(0, 50), payload.page());
+    assertEquals("0 user(s) found.", panel.getSearchFeedback().getText());
   }
 
   @Test

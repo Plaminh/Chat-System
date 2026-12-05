@@ -63,6 +63,7 @@ public final class FriendsPanel extends JPanel {
   private final BiPredicate<FriendEntry, RelationshipAction> confirmationHandler;
   private final Consumer<FriendEntry> openChatHandler;
   private final Consumer<FriendEntry> createGroupHandler;
+  private final Set<String> sharedFriendUsernames;
   private final FriendsController controller = new FriendsController();
 
   private final List<FriendEntry> friends = new ArrayList<>();
@@ -106,7 +107,27 @@ public final class FriendsPanel extends JPanel {
             : socketClient::sendAsync,
         confirmationHandler,
         openChatHandler,
-        createGroupHandler);
+        createGroupHandler,
+        new HashSet<>());
+  }
+
+  public FriendsPanel(
+      SocketClient socketClient,
+      BiPredicate<FriendEntry, RelationshipAction> confirmationHandler,
+      Consumer<FriendEntry> openChatHandler,
+      Consumer<FriendEntry> createGroupHandler,
+      Set<String> sharedFriendUsernames) {
+    this(
+        socketClient,
+        socketClient == null
+            ? (action, payload) ->
+                CompletableFuture.failedFuture(
+                    new IllegalStateException("Socket client is not configured"))
+            : socketClient::sendAsync,
+        confirmationHandler,
+        openChatHandler,
+        createGroupHandler,
+        sharedFriendUsernames);
   }
 
   FriendsPanel(
@@ -115,6 +136,22 @@ public final class FriendsPanel extends JPanel {
       BiPredicate<FriendEntry, RelationshipAction> confirmationHandler,
       Consumer<FriendEntry> openChatHandler,
       Consumer<FriendEntry> createGroupHandler) {
+    this(
+        socketClient,
+        requestSender,
+        confirmationHandler,
+        openChatHandler,
+        createGroupHandler,
+        new HashSet<>());
+  }
+
+  FriendsPanel(
+      SocketClient socketClient,
+      BiFunction<ActionType, Object, CompletableFuture<ResponseEnvelope>> requestSender,
+      BiPredicate<FriendEntry, RelationshipAction> confirmationHandler,
+      Consumer<FriendEntry> openChatHandler,
+      Consumer<FriendEntry> createGroupHandler,
+      Set<String> sharedFriendUsernames) {
     super(new BorderLayout(ChatTheme.SPACE_MD, ChatTheme.SPACE_MD));
     this.decoder = socketClient != null ? socketClient : new SocketClient();
     this.requestSender = Objects.requireNonNull(requestSender, "requestSender");
@@ -122,6 +159,8 @@ public final class FriendsPanel extends JPanel {
         Objects.requireNonNull(confirmationHandler, "confirmationHandler");
     this.openChatHandler = Objects.requireNonNull(openChatHandler, "openChatHandler");
     this.createGroupHandler = Objects.requireNonNull(createGroupHandler, "createGroupHandler");
+    this.sharedFriendUsernames =
+        Objects.requireNonNull(sharedFriendUsernames, "sharedFriendUsernames");
     this.filterRefreshTimer = new Timer(250, event -> refreshFriends());
     this.filterRefreshTimer.setRepeats(false);
     buildContent();
@@ -275,6 +314,8 @@ public final class FriendsPanel extends JPanel {
         }
       }
       hasLoadedFriends = true;
+      sharedFriendUsernames.clear();
+      friends.forEach(friend -> sharedFriendUsernames.add(friend.username()));
       renderFriends();
       renderSearchResults();
       showFriendsFeedback("Loaded " + friends.size() + " friend(s).", ChatTheme.TEXT_MUTED);
@@ -707,6 +748,8 @@ public final class FriendsPanel extends JPanel {
       return;
     }
     friends.removeIf(entry -> entry.userId() == friend.userId());
+    sharedFriendUsernames.removeIf(
+        username -> username.equalsIgnoreCase(friend.username()));
     onlineFriendIds.remove(friend.userId());
     sentRequestUserIds.remove(friend.userId());
     if (action == RelationshipAction.BLOCK) {

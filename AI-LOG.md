@@ -18,6 +18,16 @@ Kept: the four Maven modules, existing block authorization rules, TCP protocol s
 
 Verification: mvn -pl user-client -am test passed (common: 67 tests; user-client: 83 tests, 0 failures). mvn -pl user-client,server -am test -DskipTests passed compile. Spotless check reports existing repository-wide formatting violations and changed-file violations; spotless:apply was not run because formatting was not requested.
 
+## 2026-12-05 - U14: user list, chat surfaces, groups, and sidebar alignment
+
+Tool: Codex.
+
+Asked for: Show unfiltered users in Friends and Requests, mark existing friends correctly, fix chat pane/splitter colors, compact group rows vertically, and center the sidebar profile block.
+
+Changed: Both user-search views request an unfiltered server page when opened; the Requests view shares the refreshed friend usernames so existing friends display a disabled “Friends” state. The server search handler now accepts a null query safely. The chat message surface is consistently gray with a blue splitter, group rows use their preferred height, and the complete sidebar profile block is centered.
+
+Verification: `mvn -pl user-client -am test` passed (common: 67 tests; user-client: 83 tests, 0 failures). `git diff --check` passed. No branch, commit, push, schema, REST, WebSocket, or unrelated module changes were made.
+
 Asked for: Initialize a Java 21 Maven multi-module chat-system foundation with four modules (`common`, `admin-client`, `user-client`, `server`), Swing/FlatLaf clients, a non-web Spring Boot TCP Socket server, Spring JDBC/PostgreSQL configuration, and a minimal PING/PONG test flow.
 
 Changed: Follow-up corrections were requested after auditing the generated foundation; these are recorded in the next entry. No manual source-code rewrite was reported for initialization.

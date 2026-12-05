@@ -475,6 +475,9 @@ public final class ChatWorkspacePanel extends JPanel {
             javax.swing.JSplitPane.HORIZONTAL_SPLIT, conversationPane, chatPane);
     splitPane.setResizeWeight(0.30);
     splitPane.setDividerLocation(300);
+    splitPane.setDividerSize(8);
+    splitPane.setBackground(ChatTheme.PRIMARY);
+    splitPane.putClientProperty("JSplitPane.dividerColor", ChatTheme.PRIMARY);
     splitPane.setBorder(null);
     add(splitPane, BorderLayout.CENTER);
   }
@@ -561,9 +564,10 @@ public final class ChatWorkspacePanel extends JPanel {
     header.add(headerActions, BorderLayout.EAST);
 
     messageList.setLayout(new javax.swing.BoxLayout(messageList, javax.swing.BoxLayout.Y_AXIS));
-    messageList.setBackground(ChatTheme.SURFACE_WHITE);
+    messageList.setBackground(ChatTheme.CANVAS_BG);
     messageScroll.setBorder(BorderFactory.createEmptyBorder());
-    messageScroll.getViewport().setBackground(ChatTheme.SURFACE_WHITE);
+    messageScroll.setBackground(ChatTheme.CANVAS_BG);
+    messageScroll.getViewport().setBackground(ChatTheme.CANVAS_BG);
 
     composer.setFont(ChatTheme.FONT_BODY);
     composer.setLineWrap(true);

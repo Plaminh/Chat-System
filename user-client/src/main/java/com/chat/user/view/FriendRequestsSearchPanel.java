@@ -67,6 +67,7 @@ public final class FriendRequestsSearchPanel extends JPanel {
   private final JLabel searchFeedback = new JLabel(" ", SwingConstants.LEFT);
   private final JPanel requestList = new JPanel();
   private final JPanel searchResults = new JPanel();
+  private final JTabbedPane tabs = new JTabbedPane();
   private List<FriendRequestInfo> visibleRequests = List.of();
   private List<UserSummary> visibleSearchResults = List.of();
   private long requestSequence;
@@ -162,20 +163,13 @@ public final class FriendRequestsSearchPanel extends JPanel {
     if (query.startsWith("@")) {
       query = query.substring(1).trim();
     }
-    if (query.isEmpty()) {
-      searchSequence++;
-      hasSearched = false;
-      searchResultUsers.clear();
-      searchFeedback.setText("Enter a username or full name to search.");
-      renderSearchResults();
-      return;
-    }
     long sequence = ++searchSequence;
-    searchFeedback.setText("Searching users...");
+    searchFeedback.setText(query.isEmpty() ? "Loading users..." : "Searching users...");
     requestSender
         .apply(
             ActionType.SEARCH_USERS,
-            new UserSearchRequest(query, new PageRequest(0, SEARCH_PAGE_SIZE)))
+            new UserSearchRequest(
+                query.isEmpty() ? null : query, new PageRequest(0, SEARCH_PAGE_SIZE)))
         .whenComplete(
             (response, error) ->
                 SwingUtilities.invokeLater(
@@ -208,10 +202,15 @@ public final class FriendRequestsSearchPanel extends JPanel {
         BorderFactory.createEmptyBorder(
             ChatTheme.SPACE_MD, ChatTheme.SPACE_MD, ChatTheme.SPACE_MD, ChatTheme.SPACE_MD));
 
-    JTabbedPane tabs = new JTabbedPane();
     tabs.setFont(ChatTheme.FONT_BODY_BOLD);
     tabs.addTab("Friend Requests", buildRequestsTab());
     tabs.addTab("Find People", buildSearchTab());
+    tabs.addChangeListener(
+        event -> {
+          if (tabs.getSelectedIndex() == 1 && !hasSearched) {
+            searchUsers();
+          }
+        });
     add(tabs, BorderLayout.CENTER);
 
     requestFilterField.putClientProperty("JTextField.placeholderText", "Filter by username or name");
